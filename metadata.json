@@ -1,0 +1,6 @@
+{
+  "name": "Chalkline",
+  "description": "Privacy-first teacher workspace for building Google Quizzes from documents, non-destructively organizing Google Drive with undo logs, scaffolding Google Classrooms, and exporting Google Apps Scripts.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
