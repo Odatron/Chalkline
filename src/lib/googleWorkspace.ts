@@ -12,7 +12,7 @@ import type {
   TeacherCourseSummary,
 } from '../types';
 
-import { fetchApiJson } from './apiClient';
+import { fetchApiJson, resolveApiUrl } from './apiClient';
 
 function isBrowserFetchFailure(err: unknown): boolean {
   if (!(err instanceof Error)) return false;
@@ -72,7 +72,7 @@ async function googleFetchJson<T>(
     if (!isBrowserFetchFailure(err)) {
       throw err;
     }
-    const relayRes = await fetch('/api/google/fetch', {
+    const relayRes = await fetch(resolveApiUrl('/api/google/fetch'), {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${token}`,

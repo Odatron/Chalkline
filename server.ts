@@ -16,6 +16,17 @@ const PORT = Number(process.env.PORT || 3000);
 
 app.use(express.json({ limit: '25mb' }));
 
+// Allow static frontends (e.g. GitHub Pages) configured with VITE_API_BASE_URL to reach /api/*
+app.use('/api', (req, res, next) => {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  if (req.method === 'OPTIONS') {
+    return res.status(204).end();
+  }
+  next();
+});
+
 // Strictly in-memory upload handling: uploaded teacher documents are never written to disk.
 const upload = multer({
   storage: multer.memoryStorage(),
