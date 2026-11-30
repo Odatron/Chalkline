@@ -6,7 +6,7 @@ import path from 'path';
 import fs from 'fs';
 import zlib from 'zlib';
 import { fileURLToPath } from 'url';
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -23,6 +23,8 @@ const upload = multer({
 });
 
 const MODEL_FALLBACK_CHAIN = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'] as const;
+const MODEL_COOLDOWN_MS = 3 * 60 * 1000;
+const modelCooldownUntil = new Map<string, number>();
 
 function getAiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -82,40 +84,90 @@ function isTransientGeminiError(err: unknown): boolean {
   );
 }
 
+function getOrderedCandidateModels(): string[] {
+  const now = Date.now();
+  const ready: string[] = [];
+  const cooling: string[] = [];
+  for (const model of MODEL_FALLBACK_CHAIN) {
+    const until = modelCooldownUntil.get(model) ?? 0;
+    if (until > now) {
+      cooling.push(model);
+    } else {
+      ready.push(model);
+    }
+  }
+  return [...ready, ...cooling];
+}
+
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return new Promise<T>((resolve, reject) => {
+    timer = setTimeout(() => {
+      const err = new Error(`Request timed out after ${Math.round(timeoutMs / 1000)}s (${label})`) as Error & {
+        status?: number;
+      };
+      err.status = 504;
+      reject(err);
+    }, timeoutMs);
+    promise
+      .then((val) => {
+        if (timer) clearTimeout(timer);
+        resolve(val);
+      })
+      .catch((err) => {
+        if (timer) clearTimeout(timer);
+        reject(err);
+      });
+  });
+}
+
 async function generateContentWithRetry(
   ai: GoogleGenAI,
-  params: Omit<Parameters<GoogleGenAI['models']['generateContent']>[0], 'model'>
+  params: Omit<Parameters<GoogleGenAI['models']['generateContent']>[0], 'model'>,
+  timeoutMs = 24000
 ) {
   let lastError: unknown;
+  const candidates = getOrderedCandidateModels();
 
-  for (let modelIdx = 0; modelIdx < MODEL_FALLBACK_CHAIN.length; modelIdx++) {
-    const model = MODEL_FALLBACK_CHAIN[modelIdx];
-    const maxAttempts = modelIdx === 0 ? 3 : 2;
+  for (let modelIdx = 0; modelIdx < candidates.length; modelIdx++) {
+    const model = candidates[modelIdx];
+    const maxAttempts = modelIdx === 0 ? 2 : 1;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
-        return await ai.models.generateContent({
-          ...params,
-          model,
-        });
+        const response = await withTimeout(
+          ai.models.generateContent({
+            ...params,
+            model,
+            config: {
+              ...params.config,
+              thinkingConfig: params.config?.thinkingConfig ?? {
+                thinkingLevel: ThinkingLevel.LOW,
+              },
+            },
+          }),
+          timeoutMs,
+          model
+        );
+        modelCooldownUntil.delete(model);
+        return response;
       } catch (err) {
         lastError = err;
-        const transient = isTransientGeminiError(err);
-        if (!transient) {
+        const isTimeout =
+          err instanceof Error && err.message.toLowerCase().includes('timed out');
+        if (!isTimeout && !isTransientGeminiError(err)) {
           throw err;
         }
-        console.warn(
-          `[Gemini] ${model} attempt ${attempt}/${maxAttempts} hit transient error; ${
-            attempt < maxAttempts
-              ? 'retrying with backoff...'
-              : modelIdx < MODEL_FALLBACK_CHAIN.length - 1
-              ? `switching to fallback model ${MODEL_FALLBACK_CHAIN[modelIdx + 1]}...`
-              : 'all retries exhausted.'
-          }`
-        );
+        // If a model timed out, fail over immediately to the faster fallback model instead of stalling again
+        if (isTimeout) {
+          modelCooldownUntil.set(model, Date.now() + MODEL_COOLDOWN_MS);
+          break;
+        }
         if (attempt < maxAttempts) {
-          const delayMs = 700 * Math.pow(2, attempt - 1) + Math.floor(Math.random() * 250);
+          const delayMs = 450 * attempt + Math.floor(Math.random() * 200);
           await sleep(delayMs);
+        } else {
+          modelCooldownUntil.set(model, Date.now() + MODEL_COOLDOWN_MS);
         }
       }
     }
@@ -170,6 +222,13 @@ function mapGeminiError(err: unknown): { status: number; message: string } {
       status: 429,
       message:
         'Rate limit reached for the Gemini API. Wait a moment and try again, or review your quota in Settings > Secrets.',
+    };
+  }
+  if (lower.includes('timed out') || lower.includes('504')) {
+    return {
+      status: 504,
+      message:
+        'That AI request took longer than expected. Click Try Again or Continue to resume right where you left off.',
     };
   }
   return {
@@ -327,6 +386,256 @@ function resolveMultimodalMime(ext: string, mimeType: string): string | null {
   return null;
 }
 
+interface ParsedDocOutput {
+  fileName: string;
+  fileType: string;
+  charCount: number;
+  wordCount: number;
+  extractedText: string;
+  suggestedWorkflow: 'quiz' | 'classroom' | 'slides';
+  detectedQuestionsCount: number;
+  summary: string;
+}
+
+const MAX_DOCUMENT_BYTES = 25 * 1024 * 1024;
+
+function safeParseModelJson<T extends Record<string, unknown>>(rawText: string | undefined): T {
+  const cleaned = String(rawText || '{}')
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  try {
+    return JSON.parse(cleaned) as T;
+  } catch {
+    const firstBrace = cleaned.indexOf('{');
+    const lastBrace = cleaned.lastIndexOf('}');
+    if (firstBrace >= 0 && lastBrace > firstBrace) {
+      return JSON.parse(cleaned.slice(firstBrace, lastBrace + 1)) as T;
+    }
+    throw new Error('The AI returned an incomplete response. Please try again.');
+  }
+}
+
+async function parseDocumentBuffer(
+  buffer: Buffer,
+  fileName: string,
+  mimeType: string
+): Promise<ParsedDocOutput> {
+  const ext = getFileExtension(fileName);
+  let extractedText = '';
+  let suggestedWorkflow: 'quiz' | 'classroom' | 'slides' = 'quiz';
+  let detectedQuestionsCount = 0;
+  let summary = '';
+
+  const isDocx =
+    ext === 'docx' ||
+    mimeType === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+  const isRtf = ext === 'rtf' || mimeType === 'application/rtf' || mimeType === 'text/rtf';
+  const isZipMagic =
+    buffer.length >= 4 &&
+    buffer[0] === 0x50 &&
+    buffer[1] === 0x4b &&
+    buffer[2] === 0x03 &&
+    buffer[3] === 0x04;
+  const multimodalMime = resolveMultimodalMime(ext, mimeType);
+
+  const interpretSchema = {
+    type: Type.OBJECT,
+    properties: {
+      extractedText: {
+        type: Type.STRING,
+        description:
+          'Full faithfully extracted or transcribed instructional content preserving questions, choices, answer keys, key concepts, and headings. Exclude any accidental student names/PII (replace with [REDACTED]).',
+      },
+      suggestedWorkflow: {
+        type: Type.STRING,
+        description:
+          'Best Google tool output for this file: "quiz" (worksheets, practice problems, tests, study questions), "slides" (lesson notes, readings, articles, whiteboard photos, diagrams, audio/video lectures, presentations), or "classroom" (course syllabus, pacing guide, unit calendar, curriculum outline).',
+      },
+      detectedQuestionsCount: {
+        type: Type.INTEGER,
+        description: 'Estimated number of existing quiz/worksheet questions detected in the content, or 0 if none.',
+      },
+      summary: {
+        type: Type.STRING,
+        description:
+          'One concise sentence describing what AI interpreted from the file and why the suggested output fits.',
+      },
+    },
+    required: ['extractedText', 'suggestedWorkflow', 'detectedQuestionsCount', 'summary'],
+  };
+
+  if (multimodalMime) {
+    // PDFs, images, whiteboard photos, screenshots, voice memos, audio lectures, and short videos
+    const ai = getAiClient();
+    const response = await generateContentWithRetry(ai, {
+      contents: {
+        parts: [
+          {
+            inlineData: {
+              mimeType: multimodalMime,
+              data: buffer.toString('base64'),
+            },
+          },
+          {
+            text: `File name: "${fileName}". Carefully interpret this uploaded teacher file (it may be a PDF, photo, whiteboard image, diagram, worksheet scan, audio recording, or video clip). Transcribe or extract all instructional text, visual concepts, diagrams, questions, answer keys, and unit topics faithfully so we can generate a ready-to-review Google Quiz, Google Slides deck, or Google Classroom outline. Exclude any student names or personal identifiers (replace with [REDACTED]). Choose the single best suggestedWorkflow ("quiz", "slides", or "classroom") and return structured JSON.`,
+          },
+        ],
+      },
+      config: {
+        responseMimeType: 'application/json',
+        responseSchema: interpretSchema,
+      },
+    }, 40000);
+
+    const parsed = safeParseModelJson<Record<string, unknown>>(response.text);
+    extractedText = String(parsed.extractedText || '').trim();
+    suggestedWorkflow =
+      parsed.suggestedWorkflow === 'classroom'
+        ? 'classroom'
+        : parsed.suggestedWorkflow === 'slides'
+        ? 'slides'
+        : 'quiz';
+    detectedQuestionsCount = Number(parsed.detectedQuestionsCount || 0);
+    summary = String(parsed.summary || '').trim();
+  } else {
+    // Extract raw text from DOCX, ZIP-based Office/OpenDocument (PPTX/XLSX/ODT/ODP/ODS/EPUB), RTF, any text/code/markup, or legacy binary
+    let rawText = '';
+    if (isDocx) {
+      const result = await mammoth.extractRawText({ buffer });
+      rawText = (result.value || '').trim();
+    } else if (isRtf) {
+      rawText = stripRtf(buffer.toString('utf8'));
+    } else if (isZipMagic) {
+      rawText = extractTextFromZipArchive(buffer);
+    } else if (isLikelyUtf8Text(buffer)) {
+      const utf8 = buffer.toString('utf8');
+      rawText =
+        ['html', 'htm', 'xml', 'svg'].includes(ext) || mimeType.includes('html') || mimeType.includes('xml')
+          ? decodeXmlEntities(utf8.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' '))
+              .replace(/\s+/g, ' ')
+              .trim()
+          : utf8.trim();
+    } else {
+      rawText = extractFallbackReadableStrings(buffer);
+    }
+
+    if (!rawText || rawText.length < 10) {
+      const emptyErr = new Error(
+        `We couldn't find readable instructional content inside "${fileName}". Try exporting it as a PDF, image, or text document.`
+      ) as Error & { statusCode?: number };
+      emptyErr.statusCode = 422;
+      throw emptyErr;
+    }
+
+    extractedText = rawText;
+
+    // Let Gemini interpret the extracted content to choose the smartest workflow & summary
+    try {
+      const ai = getAiClient();
+      const response = await generateContentWithRetry(ai, {
+        contents: `File name: "${fileName}" (format: ${ext || mimeType || 'text'})
+Inspect this uploaded teaching file and decide the single best output to draft first for the teacher to review:
+- "quiz": if it contains existing worksheet/test questions, vocabulary lists, or short factual practice material
+- "slides": if it is lesson notes, a reading passage, lecture transcript, presentation outline, or spreadsheet/data overview to teach in class
+- "classroom": if it is a course syllabus, pacing guide, semester calendar, or multi-unit curriculum map
+
+Return JSON with suggestedWorkflow, detectedQuestionsCount, and a concise 1-sentence summary of what was interpreted.
+
+CONTENT PREVIEW:
+${rawText.slice(0, 14000)}`,
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              suggestedWorkflow: {
+                type: Type.STRING,
+                description: 'One of: "quiz", "slides", or "classroom".',
+              },
+              detectedQuestionsCount: {
+                type: Type.INTEGER,
+                description: 'Number of existing questions found, or 0.',
+              },
+              summary: {
+                type: Type.STRING,
+                description: 'One concise sentence explaining what AI detected in the file.',
+              },
+            },
+            required: ['suggestedWorkflow', 'detectedQuestionsCount', 'summary'],
+          },
+        },
+      });
+      const parsed = safeParseModelJson<Record<string, unknown>>(response.text);
+      suggestedWorkflow =
+        parsed.suggestedWorkflow === 'classroom'
+          ? 'classroom'
+          : parsed.suggestedWorkflow === 'slides'
+          ? 'slides'
+          : 'quiz';
+      detectedQuestionsCount = Number(parsed.detectedQuestionsCount || 0);
+      summary = String(parsed.summary || '').trim();
+    } catch {
+      const lower = extractedText.toLowerCase();
+      const syllabusSignals = [
+        'syllabus',
+        'course outline',
+        'unit 1',
+        'week 1',
+        'grading policy',
+        'course schedule',
+        'office hours',
+        'learning objectives',
+      ].filter((s) => lower.includes(s)).length;
+      const questionMatches = extractedText.match(/(?:^|\n)\s*(?:Q?\d+[\.\)]\s+|\?\s*$)/gm) || [];
+      detectedQuestionsCount = Math.min(questionMatches.length, 100);
+      suggestedWorkflow =
+        syllabusSignals >= 2 && detectedQuestionsCount < 3
+          ? 'classroom'
+          : detectedQuestionsCount >= 2
+          ? 'quiz'
+          : 'slides';
+    }
+  }
+
+  if (!extractedText) {
+    const emptyErr = new Error(
+      'No readable instructional content was found in that file. Try a clearer image or document.'
+    ) as Error & { statusCode?: number };
+    emptyErr.statusCode = 422;
+    throw emptyErr;
+  }
+
+  if (!summary) {
+    const firstLine = extractedText.split('\n').find((l) => l.trim().length > 4)?.trim() || fileName;
+    summary =
+      suggestedWorkflow === 'classroom'
+        ? `Course structure detected — drafting topics and materials from "${firstLine.slice(0, 70)}".`
+        : suggestedWorkflow === 'slides'
+        ? `Lesson material interpreted (${extractedText.split(/\s+/).length} words) — drafting a Google Slides deck for review.`
+        : detectedQuestionsCount > 0
+        ? `Detected approximately ${detectedQuestionsCount} existing questions — drafting an auto-graded Google Quiz.`
+        : `Instructional content extracted (${extractedText.split(/\s+/).length} words) — drafting a Google Quiz for review.`;
+  }
+
+  return {
+    fileName,
+    fileType: ext.toUpperCase() || (mimeType.split('/')[1] || 'FILE').toUpperCase(),
+    charCount: extractedText.length,
+    wordCount: extractedText.split(/\s+/).filter(Boolean).length,
+    extractedText,
+    suggestedWorkflow,
+    detectedQuestionsCount,
+    summary,
+  };
+}
+
+// Health check endpoint
+app.get('/api/health', (_req, res) => {
+  return res.json({ ok: true, service: 'chalkline' });
+});
+
 // 1. Universal "Upload Anything" interpretation endpoint
 app.post('/api/documents/parse', (req, res, next) => {
   upload.single('file')(req, res, (err: unknown) => {
@@ -342,222 +651,359 @@ app.post('/api/documents/parse', (req, res, next) => {
     if (!file) {
       return res.status(400).json({ error: 'No file uploaded. Please drop or select any file.' });
     }
-
-    const fileName = file.originalname || 'Untitled File';
-    const ext = getFileExtension(fileName);
-    const mimeType = file.mimetype || '';
-
-    let extractedText = '';
-    let suggestedWorkflow: 'quiz' | 'classroom' | 'slides' = 'quiz';
-    let detectedQuestionsCount = 0;
-    let summary = '';
-
-    const isDocx =
-      ext === 'docx' ||
-      mimeType === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
-    const isRtf = ext === 'rtf' || mimeType === 'application/rtf' || mimeType === 'text/rtf';
-    const isZipMagic =
-      file.buffer.length >= 4 &&
-      file.buffer[0] === 0x50 &&
-      file.buffer[1] === 0x4b &&
-      file.buffer[2] === 0x03 &&
-      file.buffer[3] === 0x04;
-    const multimodalMime = resolveMultimodalMime(ext, mimeType);
-
-    const interpretSchema = {
-      type: Type.OBJECT,
-      properties: {
-        extractedText: {
-          type: Type.STRING,
-          description:
-            'Full faithfully extracted or transcribed instructional content preserving questions, choices, answer keys, key concepts, and headings. Exclude any accidental student names/PII (replace with [REDACTED]).',
-        },
-        suggestedWorkflow: {
-          type: Type.STRING,
-          description:
-            'Best Google tool output for this file: "quiz" (worksheets, practice problems, tests, study questions), "slides" (lesson notes, readings, articles, whiteboard photos, diagrams, audio/video lectures, presentations), or "classroom" (course syllabus, pacing guide, unit calendar, curriculum outline).',
-        },
-        detectedQuestionsCount: {
-          type: Type.INTEGER,
-          description: 'Estimated number of existing quiz/worksheet questions detected in the content, or 0 if none.',
-        },
-        summary: {
-          type: Type.STRING,
-          description:
-            'One concise sentence describing what AI interpreted from the file and why the suggested output fits.',
-        },
-      },
-      required: ['extractedText', 'suggestedWorkflow', 'detectedQuestionsCount', 'summary'],
-    };
-
-    if (multimodalMime) {
-      // PDFs, images, whiteboard photos, screenshots, voice memos, audio lectures, and short videos
-      const ai = getAiClient();
-      const response = await generateContentWithRetry(ai, {
-        contents: {
-          parts: [
-            {
-              inlineData: {
-                mimeType: multimodalMime,
-                data: file.buffer.toString('base64'),
-              },
-            },
-            {
-              text: `File name: "${fileName}". Carefully interpret this uploaded teacher file (it may be a PDF, photo, whiteboard image, diagram, worksheet scan, audio recording, or video clip). Transcribe or extract all instructional text, visual concepts, diagrams, questions, answer keys, and unit topics faithfully so we can generate a ready-to-review Google Quiz, Google Slides deck, or Google Classroom outline. Exclude any student names or personal identifiers (replace with [REDACTED]). Choose the single best suggestedWorkflow ("quiz", "slides", or "classroom") and return structured JSON.`,
-            },
-          ],
-        },
-        config: {
-          responseMimeType: 'application/json',
-          responseSchema: interpretSchema,
-        },
-      });
-
-      const parsed = JSON.parse((response.text ?? '{}').trim());
-      extractedText = String(parsed.extractedText || '').trim();
-      suggestedWorkflow =
-        parsed.suggestedWorkflow === 'classroom'
-          ? 'classroom'
-          : parsed.suggestedWorkflow === 'slides'
-          ? 'slides'
-          : 'quiz';
-      detectedQuestionsCount = Number(parsed.detectedQuestionsCount || 0);
-      summary = String(parsed.summary || '').trim();
-    } else {
-      // Extract raw text from DOCX, ZIP-based Office/OpenDocument (PPTX/XLSX/ODT/ODP/ODS/EPUB), RTF, any text/code/markup, or legacy binary
-      let rawText = '';
-      if (isDocx) {
-        const result = await mammoth.extractRawText({ buffer: file.buffer });
-        rawText = (result.value || '').trim();
-      } else if (isRtf) {
-        rawText = stripRtf(file.buffer.toString('utf8'));
-      } else if (isZipMagic) {
-        rawText = extractTextFromZipArchive(file.buffer);
-      } else if (isLikelyUtf8Text(file.buffer)) {
-        const utf8 = file.buffer.toString('utf8');
-        rawText =
-          ['html', 'htm', 'xml', 'svg'].includes(ext) || mimeType.includes('html') || mimeType.includes('xml')
-            ? decodeXmlEntities(utf8.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' '))
-                .replace(/\s+/g, ' ')
-                .trim()
-            : utf8.trim();
-      } else {
-        rawText = extractFallbackReadableStrings(file.buffer);
-      }
-
-      if (!rawText || rawText.length < 10) {
-        return res.status(422).json({
-          error: `We couldn't find readable instructional content inside "${fileName}". Try exporting it as a PDF, image, or text document.`,
-        });
-      }
-
-      extractedText = rawText;
-
-      // Let Gemini interpret the extracted content to choose the smartest workflow & summary
-      try {
-        const ai = getAiClient();
-        const response = await generateContentWithRetry(ai, {
-          contents: `File name: "${fileName}" (format: ${ext || mimeType || 'text'})
-Inspect this uploaded teaching file and decide the single best output to draft first for the teacher to review:
-- "quiz": if it contains existing worksheet/test questions, vocabulary lists, or short factual practice material
-- "slides": if it is lesson notes, a reading passage, lecture transcript, presentation outline, or spreadsheet/data overview to teach in class
-- "classroom": if it is a course syllabus, pacing guide, semester calendar, or multi-unit curriculum map
-
-Return JSON with suggestedWorkflow, detectedQuestionsCount, and a concise 1-sentence summary of what was interpreted.
-
-CONTENT PREVIEW:
-${rawText.slice(0, 14000)}`,
-          config: {
-            responseMimeType: 'application/json',
-            responseSchema: {
-              type: Type.OBJECT,
-              properties: {
-                suggestedWorkflow: {
-                  type: Type.STRING,
-                  description: 'One of: "quiz", "slides", or "classroom".',
-                },
-                detectedQuestionsCount: {
-                  type: Type.INTEGER,
-                  description: 'Number of existing questions found, or 0.',
-                },
-                summary: {
-                  type: Type.STRING,
-                  description: 'One concise sentence explaining what AI detected in the file.',
-                },
-              },
-              required: ['suggestedWorkflow', 'detectedQuestionsCount', 'summary'],
-            },
-          },
-        });
-        const parsed = JSON.parse((response.text ?? '{}').trim());
-        suggestedWorkflow =
-          parsed.suggestedWorkflow === 'classroom'
-            ? 'classroom'
-            : parsed.suggestedWorkflow === 'slides'
-            ? 'slides'
-            : 'quiz';
-        detectedQuestionsCount = Number(parsed.detectedQuestionsCount || 0);
-        summary = String(parsed.summary || '').trim();
-      } catch {
-        // Fallback heuristic if classification call fails transiently — we still have full extractedText!
-        const lower = extractedText.toLowerCase();
-        const syllabusSignals = [
-          'syllabus',
-          'course outline',
-          'unit 1',
-          'week 1',
-          'grading policy',
-          'course schedule',
-          'office hours',
-          'learning objectives',
-        ].filter((s) => lower.includes(s)).length;
-        const questionMatches = extractedText.match(/(?:^|\n)\s*(?:Q?\d+[\.\)]\s+|\?\s*$)/gm) || [];
-        detectedQuestionsCount = Math.min(questionMatches.length, 100);
-        suggestedWorkflow =
-          syllabusSignals >= 2 && detectedQuestionsCount < 3
-            ? 'classroom'
-            : detectedQuestionsCount >= 2
-            ? 'quiz'
-            : 'slides';
-      }
-    }
-
-    if (!extractedText) {
-      return res.status(422).json({
-        error: 'No readable instructional content was found in that file. Try a clearer image or document.',
-      });
-    }
-
-    if (!summary) {
-      const firstLine = extractedText.split('\n').find((l) => l.trim().length > 4)?.trim() || fileName;
-      summary =
-        suggestedWorkflow === 'classroom'
-          ? `Course structure detected — drafting topics and materials from "${firstLine.slice(0, 70)}".`
-          : suggestedWorkflow === 'slides'
-          ? `Lesson material interpreted (${extractedText.split(/\s+/).length} words) — drafting a Google Slides deck for review.`
-          : detectedQuestionsCount > 0
-          ? `Detected approximately ${detectedQuestionsCount} existing questions — drafting an auto-graded Google Quiz.`
-          : `Instructional content extracted (${extractedText.split(/\s+/).length} words) — drafting a Google Quiz for review.`;
-    }
-
-    return res.json({
-      fileName,
-      fileType: ext.toUpperCase() || (mimeType.split('/')[1] || 'FILE').toUpperCase(),
-      charCount: extractedText.length,
-      wordCount: extractedText.split(/\s+/).filter(Boolean).length,
-      extractedText,
-      suggestedWorkflow,
-      detectedQuestionsCount,
-      summary,
-    });
+    const result = await parseDocumentBuffer(
+      file.buffer,
+      file.originalname || 'Untitled File',
+      file.mimetype || ''
+    );
+    return res.json(result);
   } catch (err) {
+    const customStatus = (err as { statusCode?: number })?.statusCode;
+    if (customStatus) {
+      return res.status(customStatus).json({ error: err instanceof Error ? err.message : 'Invalid file.' });
+    }
     console.error('Document parse error:', err);
     const { status, message } = mapGeminiError(err);
     return res.status(status).json({ error: message });
   }
 });
 
-// 2. Dual-mode Quiz Builder endpoint (Extract existing questions OR Generate new quiz)
+// 1b. Server-side Google Drive file importer (eliminates browser CORS / redirect "Failed to fetch")
+const ALLOWED_GOOGLE_API_HOSTS = new Set([
+  'www.googleapis.com',
+  'forms.googleapis.com',
+  'docs.googleapis.com',
+  'slides.googleapis.com',
+  'classroom.googleapis.com',
+]);
+
+function extractBearerToken(req: express.Request): string | null {
+  const authHeader = req.headers.authorization || '';
+  if (!authHeader.startsWith('Bearer ')) return null;
+  const token = authHeader.slice(7).trim();
+  return token.length > 10 ? token : null;
+}
+
+function extractDocsBodyText(elements?: Array<Record<string, unknown>>): string {
+  if (!Array.isArray(elements)) return '';
+  let out = '';
+  for (const el of elements) {
+    const paragraph = el.paragraph as { elements?: Array<{ textRun?: { content?: string } }> } | undefined;
+    const table = el.table as { tableRows?: Array<{ tableCells?: Array<{ content?: Array<Record<string, unknown>> }> }> } | undefined;
+    if (paragraph?.elements) {
+      for (const pe of paragraph.elements) {
+        if (pe.textRun?.content) out += pe.textRun.content;
+      }
+    } else if (table?.tableRows) {
+      for (const row of table.tableRows) {
+        const cells = (row.tableCells || []).map((c) => extractDocsBodyText(c.content).trim());
+        out += `${cells.join(' | ')}\n`;
+      }
+    }
+  }
+  return out;
+}
+
+function extractSlidesText(presentation: Record<string, unknown>): string {
+  const slides = Array.isArray(presentation.slides) ? presentation.slides : [];
+  const parts: string[] = [];
+  slides.forEach((slide: Record<string, unknown>, idx: number) => {
+    const lines: string[] = [];
+    const pageElements = Array.isArray(slide.pageElements) ? slide.pageElements : [];
+    for (const el of pageElements as Array<Record<string, unknown>>) {
+      const shape = el.shape as { text?: { textElements?: Array<{ textRun?: { content?: string } }> } } | undefined;
+      if (shape?.text?.textElements) {
+        const text = shape.text.textElements.map((te) => te.textRun?.content || '').join('').trim();
+        if (text) lines.push(text);
+      }
+    }
+    if (lines.length > 0) {
+      parts.push(`Slide ${idx + 1}:\n${lines.join('\n')}`);
+    }
+  });
+  return parts.join('\n\n').trim();
+}
+
+app.post('/api/drive/import', async (req, res) => {
+  try {
+    const token = extractBearerToken(req);
+    if (!token) {
+      return res.status(401).json({
+        error: 'Your Google session expired. Click "Sign in with Google" in the top bar to reconnect.',
+      });
+    }
+
+    const { fileId, fileName = 'Drive File', mimeType = '' } = req.body || {};
+    if (typeof fileId !== 'string' || !/^[a-zA-Z0-9_-]{5,128}$/.test(fileId.trim())) {
+      return res.status(400).json({ error: 'Invalid Google Drive file ID.' });
+    }
+
+    const safeId = encodeURIComponent(fileId.trim());
+    const safeName = String(fileName || 'Drive File').trim();
+    const safeMime = String(mimeType || '').trim();
+    const authHeaders = { Authorization: `Bearer ${token}` };
+
+    // Reject non-exportable Google Workspace app files cleanly
+    if (
+      safeMime.startsWith('application/vnd.google-apps.') &&
+      ![
+        'application/vnd.google-apps.document',
+        'application/vnd.google-apps.presentation',
+        'application/vnd.google-apps.spreadsheet',
+        'application/vnd.google-apps.drawing',
+      ].includes(safeMime)
+    ) {
+      return res.status(422).json({
+        error: `"${safeName}" is a Google Workspace app item (${safeMime.replace('application/vnd.google-apps.', '')}) that cannot be exported directly. Try selecting a Google Doc, Slides, Sheet, Drawing, PDF, Office file, or image.`,
+      });
+    }
+
+    // 1. Google Docs & Slides
+    if (
+      safeMime === 'application/vnd.google-apps.document' ||
+      safeMime === 'application/vnd.google-apps.presentation'
+    ) {
+      const exportRes = await fetch(
+        `https://www.googleapis.com/drive/v3/files/${safeId}/export?mimeType=text%2Fplain`,
+        { headers: authHeaders }
+      );
+      if (exportRes.status === 401) {
+        return res.status(401).json({
+          error: 'Your Google session expired. Click "Sign in with Google" in the top bar to reconnect.',
+        });
+      }
+      if (exportRes.ok) {
+        const text = (await exportRes.text()).trim();
+        if (text) {
+          return res.json({ title: safeName, text });
+        }
+      }
+
+      if (safeMime === 'application/vnd.google-apps.document') {
+        const docRes = await fetch(`https://docs.googleapis.com/v1/documents/${safeId}`, {
+          headers: authHeaders,
+        });
+        if (docRes.ok) {
+          const docData = (await docRes.json()) as {
+            title?: string;
+            body?: { content?: Array<Record<string, unknown>> };
+          };
+          const text = extractDocsBodyText(docData.body?.content).trim();
+          if (text) {
+            return res.json({ title: docData.title || safeName, text });
+          }
+        }
+      } else {
+        const slidesRes = await fetch(`https://slides.googleapis.com/v1/presentations/${safeId}`, {
+          headers: authHeaders,
+        });
+        if (slidesRes.ok) {
+          const pres = (await slidesRes.json()) as Record<string, unknown>;
+          const text = extractSlidesText(pres);
+          if (text) {
+            return res.json({ title: String(pres.title || safeName), text });
+          }
+        }
+      }
+
+      return res.status(422).json({
+        error: `Could not read text from "${safeName}". Make sure the file is not empty and you have permission to view it.`,
+      });
+    }
+
+    // 2. Google Sheets -> CSV
+    if (safeMime === 'application/vnd.google-apps.spreadsheet') {
+      const exportRes = await fetch(
+        `https://www.googleapis.com/drive/v3/files/${safeId}/export?mimeType=text%2Fcsv`,
+        { headers: authHeaders }
+      );
+      if (exportRes.status === 401) {
+        return res.status(401).json({
+          error: 'Your Google session expired. Click "Sign in with Google" in the top bar to reconnect.',
+        });
+      }
+      if (!exportRes.ok) {
+        return res.status(exportRes.status).json({
+          error: `Could not export "${safeName}" from Google Sheets (${exportRes.status}).`,
+        });
+      }
+      const text = (await exportRes.text()).trim();
+      if (!text) {
+        return res.status(422).json({ error: `"${safeName}" appears to be empty.` });
+      }
+      return res.json({ title: safeName, text });
+    }
+
+    // 3. Google Drawings -> PNG -> Multimodal parse
+    if (safeMime === 'application/vnd.google-apps.drawing') {
+      const exportRes = await fetch(
+        `https://www.googleapis.com/drive/v3/files/${safeId}/export?mimeType=image%2Fpng`,
+        { headers: authHeaders }
+      );
+      if (exportRes.status === 401) {
+        return res.status(401).json({
+          error: 'Your Google session expired. Click "Sign in with Google" in the top bar to reconnect.',
+        });
+      }
+      if (!exportRes.ok) {
+        return res.status(exportRes.status).json({
+          error: `Could not export drawing "${safeName}" (${exportRes.status}).`,
+        });
+      }
+      const buffer = Buffer.from(await exportRes.arrayBuffer());
+      const parsed = await parseDocumentBuffer(buffer, `${safeName}.png`, 'image/png');
+      return res.json({
+        title: safeName,
+        text: parsed.extractedText,
+        summary: parsed.summary,
+        detectedQuestionsCount: parsed.detectedQuestionsCount,
+      });
+    }
+
+    // 4. Any uploaded Drive file (PDF, DOCX, PPTX, XLSX, images, audio, video, TXT, RTF, HTML, etc.)
+    const mediaRes = await fetch(
+      `https://www.googleapis.com/drive/v3/files/${safeId}?alt=media&supportsAllDrives=true`,
+      { headers: authHeaders }
+    );
+    if (mediaRes.status === 401) {
+      return res.status(401).json({
+        error: 'Your Google session expired. Click "Sign in with Google" in the top bar to reconnect.',
+      });
+    }
+    if (!mediaRes.ok) {
+      const errBody = await mediaRes.json().catch(() => ({}));
+      const apiMsg = (errBody as { error?: { message?: string } })?.error?.message;
+      return res.status(mediaRes.status).json({
+        error: apiMsg || `Could not download "${safeName}" from Google Drive (${mediaRes.status}).`,
+      });
+    }
+
+    const contentLength = Number(mediaRes.headers.get('content-length') || 0);
+    if (contentLength > MAX_DOCUMENT_BYTES) {
+      return res.status(413).json({
+        error: `"${safeName}" is ${(contentLength / (1024 * 1024)).toFixed(1)} MB. Maximum supported file size is 25 MB.`,
+      });
+    }
+
+    const buffer = Buffer.from(await mediaRes.arrayBuffer());
+    if (buffer.length > MAX_DOCUMENT_BYTES) {
+      return res.status(413).json({
+        error: `"${safeName}" exceeds the 25 MB size limit.`,
+      });
+    }
+
+    const effectiveMime = safeMime || mediaRes.headers.get('content-type') || 'application/octet-stream';
+    if (
+      effectiveMime.startsWith('text/') &&
+      !safeName.toLowerCase().endsWith('.rtf') &&
+      !safeName.toLowerCase().endsWith('.html') &&
+      !safeName.toLowerCase().endsWith('.htm')
+    ) {
+      const text = buffer.toString('utf8').trim();
+      if (!text) {
+        return res.status(422).json({ error: `"${safeName}" appears to be empty.` });
+      }
+      return res.json({ title: safeName, text });
+    }
+
+    const parsed = await parseDocumentBuffer(buffer, safeName, effectiveMime);
+    return res.json({
+      title: safeName,
+      text: parsed.extractedText,
+      summary: parsed.summary,
+      detectedQuestionsCount: parsed.detectedQuestionsCount,
+    });
+  } catch (err) {
+    const customStatus = (err as { statusCode?: number })?.statusCode;
+    if (customStatus) {
+      return res.status(customStatus).json({ error: err instanceof Error ? err.message : 'Unable to import file.' });
+    }
+    console.error('Drive import error:', err);
+    const { status, message } = mapGeminiError(err);
+    return res.status(status).json({ error: message });
+  }
+});
+
+// 1c. Strictly allowlisted Google Workspace API relay fallback (non-destructive methods only, zero SSRF)
+app.post('/api/google/fetch', async (req, res) => {
+  try {
+    const token = extractBearerToken(req);
+    if (!token) {
+      return res.status(401).json({
+        error: 'Your Google session expired. Click "Sign in with Google" in the top bar to reconnect.',
+      });
+    }
+
+    const { url, method = 'GET', body, contentType } = req.body || {};
+    if (typeof url !== 'string') {
+      return res.status(400).json({ error: 'Missing Google API URL.' });
+    }
+
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(url);
+    } catch {
+      return res.status(400).json({ error: 'Invalid Google API URL.' });
+    }
+
+    if (
+      parsedUrl.protocol !== 'https:' ||
+      !ALLOWED_GOOGLE_API_HOSTS.has(parsedUrl.hostname) ||
+      parsedUrl.username ||
+      parsedUrl.password
+    ) {
+      return res.status(403).json({ error: 'Blocked request to non-Google Workspace host.' });
+    }
+
+    const upperMethod = String(method || 'GET').toUpperCase();
+    // Strictly non-destructive: DELETE is never permitted
+    if (!['GET', 'POST', 'PATCH'].includes(upperMethod)) {
+      return res.status(405).json({ error: `Method ${upperMethod} is not permitted.` });
+    }
+
+    const safeContentType =
+      typeof contentType === 'string' &&
+      (/^(application\/json|multipart\/related;\s*boundary=[A-Za-z0-9._-]+)$/i.test(contentType.trim()))
+        ? contentType.trim()
+        : 'application/json';
+
+    const upstream = await fetch(parsedUrl.toString(), {
+      method: upperMethod,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        ...(body !== undefined ? { 'Content-Type': safeContentType } : {}),
+      },
+      body: body !== undefined ? (typeof body === 'string' ? body : JSON.stringify(body)) : undefined,
+    });
+
+    const text = await upstream.text();
+    let jsonBody: unknown = {};
+    try {
+      jsonBody = text ? JSON.parse(text) : {};
+    } catch {
+      jsonBody = { error: { message: text || `Google API returned ${upstream.status}` } };
+    }
+
+    return res.status(upstream.status).json(jsonBody);
+  } catch (err) {
+    console.error('Google API relay error:', err);
+    return res.status(502).json({
+      error: {
+        message: 'Unable to reach Google Workspace APIs right now. Please try again in a moment.',
+      },
+    });
+  }
+});
+
+function normalizePromptKey(prompt: string): string {
+  return prompt
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+// 2. Dual-mode Quiz Builder endpoint (Extract existing questions OR Generate up to 100 via automatic batching)
 app.post('/api/quiz/build', async (req, res) => {
   try {
     const {
@@ -568,6 +1014,9 @@ app.post('/api/quiz/build', async (req, res) => {
       difficulty = 'grade-appropriate',
       questionTypes = ['multiple_choice', 'checkbox', 'short_answer'],
       customInstructions = '',
+      excludePrompts = [],
+      batchNumber = 1,
+      totalBatches = 1,
     } = req.body || {};
 
     if (!sourceText || typeof sourceText !== 'string' || sourceText.trim().length < 20) {
@@ -577,30 +1026,50 @@ app.post('/api/quiz/build', async (req, res) => {
     }
 
     const ai = getAiClient();
-    const trimmedSource = sourceText.slice(0, 48000);
+    const trimmedSource = sourceText.slice(0, 90000);
     const allowedTypes = Array.isArray(questionTypes) && questionTypes.length > 0
       ? questionTypes.join(', ')
       : 'multiple_choice, checkbox, short_answer';
 
+    const requestedBatchCount = Math.max(1, Math.min(15, Number(questionCount) || 8));
+    const safeExcludePrompts = Array.isArray(excludePrompts)
+      ? excludePrompts
+          .map((p) => String(p || '').trim())
+          .filter(Boolean)
+          .slice(-90)
+      : [];
+    const excludeKeySet = new Set(safeExcludePrompts.map(normalizePromptKey));
+
+    const excludeInstruction =
+      safeExcludePrompts.length > 0
+        ? `\nBATCH CONTINUATION (${Number(batchNumber) || 1} of ${Number(totalBatches) || 1}):
+Do NOT repeat, rephrase, or overlap with any of these already-created questions. Cover distinct concepts, details, scenarios, or sections of the source material:
+${safeExcludePrompts.map((p, i) => `${i + 1}. ${p.slice(0, 90)}`).join('\n')}\n`
+        : '';
+
     const modePrompt =
       mode === 'extract'
         ? `MODE: EXTRACT EXISTING QUESTIONS.
-Extract all existing questions, answer options, and answer keys faithfully from the source document.
+Extract existing questions, answer options, and answer keys faithfully from the source document (up to ${requestedBatchCount} distinct questions in this pass).
 - Preserve the teacher's original wording and choices closely.
 - If an answer key is present anywhere in the document, map the exact correct answer(s) into correctAnswers.
-- If no answer key is provided for an objective question, infer the academically accurate correct answer and note it cleanly in feedbackCorrect.
-- Support question types from: ${allowedTypes}.`
+- If no answer key is provided for an objective question, infer the academically accurate correct answer and note it concisely in feedbackCorrect.
+- Keep feedbackCorrect and feedbackIncorrect concise (max 1 short sentence).
+- Support question types from: ${allowedTypes}.${excludeInstruction}`
         : `MODE: GENERATE NEW ASSESSMENT.
-Create ${Math.max(1, Math.min(30, Number(questionCount) || 8))} high-quality, standards-aligned quiz questions directly grounded in the source document.
+Create exactly ${requestedBatchCount} high-quality, standards-aligned, completely distinct quiz questions directly grounded in the source document.
 - Difficulty level: ${difficulty}.
 - Use a balanced mix of these question types ONLY: ${allowedTypes}.
-- Every multiple_choice question must have 4 distinct, plausible options and exactly 1 string in correctAnswers that matches one of the options verbatim.
+- Every multiple_choice question must have 4 distinct, plausible options and exactly 1 string in correctAnswers matching an option verbatim.
 - Every checkbox question must have 4–5 distinct options and 2–3 strings in correctAnswers matching options verbatim.
 - Every short_answer question should have 1–3 concise acceptable answer strings in correctAnswers (and an empty options array).
-- Every paragraph question should have an empty options array and empty correctAnswers array, with rubric guidance in feedbackCorrect.`;
+- Every paragraph question should have an empty options array and empty correctAnswers array, with concise rubric guidance in feedbackCorrect.
+- Keep feedbackCorrect and feedbackIncorrect brief (max 1 short sentence).${excludeInstruction}`;
 
-    const response = await generateContentWithRetry(ai, {
-      contents: `Source Document Name: ${sourceName}
+    const response = await generateContentWithRetry(
+      ai,
+      {
+        contents: `Source Document Name: ${sourceName}
 ${customInstructions ? `Teacher Notes: ${customInstructions}\n` : ''}
 ${modePrompt}
 
@@ -608,92 +1077,116 @@ STRICT PRIVACY RULE: Never create questions asking for student names, student em
 
 SOURCE CONTENT:
 ${trimmedSource}`,
-      config: {
-        systemInstruction:
-          'You are an expert curriculum and assessment designer helping teachers turn documents into clean, auto-gradable Google Forms Quizzes. Return valid JSON matching the schema strictly. Ensure every multiple_choice and checkbox option is unique (Google Forms rejects duplicate choices) and every correctAnswer matches an option string exactly.',
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            title: { type: Type.STRING, description: 'Clear quiz title suitable for Google Forms.' },
-            description: { type: Type.STRING, description: 'Concise student-facing quiz instructions (1–2 sentences).' },
-            questions: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  type: {
-                    type: Type.STRING,
-                    description: 'One of: multiple_choice, checkbox, short_answer, paragraph',
+        config: {
+          systemInstruction:
+            'You are an expert curriculum and assessment designer helping teachers turn documents into clean, auto-gradable Google Forms Quizzes. Return valid JSON matching the schema strictly. Ensure every multiple_choice and checkbox option is unique (Google Forms rejects duplicate choices) and every correctAnswer matches an option string exactly.',
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              title: { type: Type.STRING, description: 'Clear quiz title suitable for Google Forms.' },
+              description: { type: Type.STRING, description: 'Concise student-facing quiz instructions (1–2 sentences).' },
+              questions: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    type: {
+                      type: Type.STRING,
+                      description: 'One of: multiple_choice, checkbox, short_answer, paragraph',
+                    },
+                    prompt: { type: Type.STRING, description: 'Question prompt text.' },
+                    options: {
+                      type: Type.ARRAY,
+                      items: { type: Type.STRING },
+                      description: 'Unique answer choices for multiple_choice or checkbox; empty array for short_answer or paragraph.',
+                    },
+                    correctAnswers: {
+                      type: Type.ARRAY,
+                      items: { type: Type.STRING },
+                      description: 'Exact matching answer strings from options (or concise expected strings for short_answer).',
+                    },
+                    points: { type: Type.INTEGER, description: 'Point value (typically 1 to 5).' },
+                    required: { type: Type.BOOLEAN, description: 'Whether the question is required.' },
+                    feedbackCorrect: { type: Type.STRING, description: 'Brief 1-sentence explanation when correct.' },
+                    feedbackIncorrect: { type: Type.STRING, description: 'Brief 1-sentence study hint when incorrect.' },
                   },
-                  prompt: { type: Type.STRING, description: 'Question prompt text.' },
-                  options: {
-                    type: Type.ARRAY,
-                    items: { type: Type.STRING },
-                    description: 'Unique answer choices for multiple_choice or checkbox; empty array for short_answer or paragraph.',
-                  },
-                  correctAnswers: {
-                    type: Type.ARRAY,
-                    items: { type: Type.STRING },
-                    description: 'Exact matching answer strings from options (or concise expected strings for short_answer).',
-                  },
-                  points: { type: Type.INTEGER, description: 'Point value (typically 1 to 5).' },
-                  required: { type: Type.BOOLEAN, description: 'Whether the question is required.' },
-                  feedbackCorrect: { type: Type.STRING, description: 'Brief encouraging explanation when answered correctly.' },
-                  feedbackIncorrect: { type: Type.STRING, description: 'Helpful study hint or explanation when answered incorrectly.' },
+                  required: [
+                    'type',
+                    'prompt',
+                    'options',
+                    'correctAnswers',
+                    'points',
+                    'required',
+                    'feedbackCorrect',
+                    'feedbackIncorrect',
+                  ],
                 },
-                required: ['type', 'prompt', 'options', 'correctAnswers', 'points', 'required', 'feedbackCorrect', 'feedbackIncorrect'],
               },
             },
+            required: ['title', 'description', 'questions'],
           },
-          required: ['title', 'description', 'questions'],
         },
       },
-    });
-
-    const parsed = JSON.parse((response.text ?? '{}').trim());
-    const validTypes = new Set(['multiple_choice', 'checkbox', 'short_answer', 'paragraph']);
-
-    const sanitizedQuestions = (Array.isArray(parsed.questions) ? parsed.questions : []).map(
-      (q: Record<string, unknown>, idx: number) => {
-        const type = validTypes.has(String(q.type)) ? String(q.type) : 'multiple_choice';
-        const rawOptions = Array.isArray(q.options)
-          ? Array.from(new Set(q.options.map((o) => String(o).trim()).filter(Boolean)))
-          : [];
-        const options =
-          type === 'multiple_choice' || type === 'checkbox'
-            ? rawOptions.length >= 2
-              ? rawOptions
-              : ['Option A', 'Option B', 'Option C', 'Option D']
-            : [];
-
-        let correctAnswers = Array.isArray(q.correctAnswers)
-          ? q.correctAnswers.map((a) => String(a).trim()).filter(Boolean)
-          : [];
-
-        if (type === 'multiple_choice') {
-          const exact = correctAnswers.find((a) => options.includes(a));
-          correctAnswers = exact ? [exact] : [options[0]];
-        } else if (type === 'checkbox') {
-          correctAnswers = correctAnswers.filter((a) => options.includes(a));
-          if (correctAnswers.length === 0) correctAnswers = [options[0]];
-        } else if (type === 'paragraph') {
-          correctAnswers = [];
-        }
-
-        return {
-          id: `q_${Date.now()}_${idx}`,
-          type,
-          prompt: String(q.prompt || `Question ${idx + 1}`).trim(),
-          options,
-          correctAnswers,
-          points: Math.max(0, Math.min(100, Number(q.points) || 1)),
-          required: q.required !== false,
-          feedbackCorrect: String(q.feedbackCorrect || '').trim(),
-          feedbackIncorrect: String(q.feedbackIncorrect || '').trim(),
-        };
-      }
+      26000
     );
+
+    const parsed = safeParseModelJson<{
+      title?: string;
+      description?: string;
+      questions?: unknown[];
+    }>(response.text);
+    const validTypes = new Set(['multiple_choice', 'checkbox', 'short_answer', 'paragraph']);
+    const seenInBatch = new Set<string>();
+    const rawQuestions = Array.isArray(parsed.questions) ? parsed.questions : [];
+    const sanitizedQuestions = [];
+
+    for (let idx = 0; idx < rawQuestions.length; idx++) {
+      const q = rawQuestions[idx] as Record<string, unknown>;
+      const promptText = String(q.prompt || `Question ${idx + 1}`).trim();
+      const normKey = normalizePromptKey(promptText);
+      if (normKey && (excludeKeySet.has(normKey) || seenInBatch.has(normKey))) {
+        continue;
+      }
+      if (normKey) seenInBatch.add(normKey);
+
+      const type = validTypes.has(String(q.type)) ? String(q.type) : 'multiple_choice';
+      const rawOptions = Array.isArray(q.options)
+        ? Array.from(new Set(q.options.map((o) => String(o).trim()).filter(Boolean)))
+        : [];
+      const options =
+        type === 'multiple_choice' || type === 'checkbox'
+          ? rawOptions.length >= 2
+            ? rawOptions
+            : ['Option A', 'Option B', 'Option C', 'Option D']
+          : [];
+
+      let correctAnswers = Array.isArray(q.correctAnswers)
+        ? q.correctAnswers.map((a) => String(a).trim()).filter(Boolean)
+        : [];
+
+      if (type === 'multiple_choice') {
+        const exact = correctAnswers.find((a) => options.includes(a));
+        correctAnswers = exact ? [exact] : [options[0]];
+      } else if (type === 'checkbox') {
+        correctAnswers = correctAnswers.filter((a) => options.includes(a));
+        if (correctAnswers.length === 0) correctAnswers = [options[0]];
+      } else if (type === 'paragraph') {
+        correctAnswers = [];
+      }
+
+      sanitizedQuestions.push({
+        id: `q_${Date.now()}_${batchNumber}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+        type,
+        prompt: promptText,
+        options,
+        correctAnswers,
+        points: Math.max(0, Math.min(100, Number(q.points) || 1)),
+        required: q.required !== false,
+        feedbackCorrect: String(q.feedbackCorrect || '').trim(),
+        feedbackIncorrect: String(q.feedbackIncorrect || '').trim(),
+      });
+    }
 
     return res.json({
       title: String(parsed.title || `${sourceName.replace(/\.[^.]+$/, '')} Quiz`).trim(),
@@ -807,7 +1300,7 @@ ${sourceText.slice(0, 48000)}`,
       },
     });
 
-    const parsed = JSON.parse((response.text ?? '{}').trim());
+    const parsed = safeParseModelJson<Record<string, unknown>>(response.text);
     const validLayouts = new Set([
       'title',
       'section',
@@ -996,7 +1489,7 @@ ${JSON.stringify(metadataLines)}`,
         },
       });
 
-      const parsed = JSON.parse((response.text ?? '{}').trim());
+      const parsed = safeParseModelJson<Record<string, unknown>>(response.text);
       for (const item of Array.isArray(parsed.assignments) ? parsed.assignments : []) {
         let targetPath = String(item.targetFolderPath || '')
           .trim()
@@ -1100,7 +1593,7 @@ ${sourceText.slice(0, 48000)}`,
       },
     });
 
-    const parsed = JSON.parse((response.text ?? '{}').trim());
+    const parsed = safeParseModelJson<Record<string, unknown>>(response.text);
     const now = Date.now();
     const topics = (Array.isArray(parsed.topics) ? parsed.topics : []).map(
       (t: Record<string, unknown>, tIdx: number) => ({
@@ -1147,6 +1640,20 @@ ${sourceText.slice(0, 48000)}`,
   }
 });
 
+// Ensure API routes always return clean JSON errors (never raw Express HTML error pages)
+app.use('/api', (err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+  const status = (err as { status?: number; statusCode?: number })?.status ||
+    (err as { status?: number; statusCode?: number })?.statusCode ||
+    500;
+  const message =
+    status === 413
+      ? 'Request payload is too large. Try a smaller file or shorter excerpt.'
+      : err instanceof Error
+      ? err.message
+      : 'Unexpected server error.';
+  return res.status(status).json({ error: message });
+});
+
 // Mount Vite middleware in dev or serve built SPA in production
 async function startServer() {
   if (process.env.NODE_ENV !== 'production') {
@@ -1166,9 +1673,12 @@ async function startServer() {
     }
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const httpServer = app.listen(PORT, '0.0.0.0', () => {
     console.log(`Chalkline server listening on http://0.0.0.0:${PORT}`);
   });
+  // Align Node HTTP keep-alive timeouts with Cloud Run / reverse-proxy load balancers
+  httpServer.keepAliveTimeout = 65000;
+  httpServer.headersTimeout = 66000;
 }
 
 startServer();

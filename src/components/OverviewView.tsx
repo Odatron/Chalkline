@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React from 'react';
 import {
   ArrowRight,
   FileQuestion,
@@ -8,25 +8,22 @@ import {
   Code2,
   ShieldCheck,
   RotateCcw,
+  FolderOpen,
+  FileCheck2,
+  Wand2,
 } from 'lucide-react';
-import { FileDropzone } from './FileDropzone';
 import type {
   ActiveSection,
   CreatedQuizLink,
   CreatedSlidesLink,
   DriveUndoRun,
   GeneratedScript,
-  ParsedDocument,
 } from '../types';
 
 interface OverviewViewProps {
   isConnected: boolean;
   onNavigate: (section: ActiveSection) => void;
-  onRouteDocument: (
-    doc: ParsedDocument,
-    target: 'quiz' | 'slides' | 'classroom'
-  ) => void;
-  lastUploadedDoc: ParsedDocument | null;
+  draftBadges: Partial<Record<'quiz' | 'slides' | 'drive' | 'classroom', string | null>>;
   undoRuns: DriveUndoRun[];
   scripts: GeneratedScript[];
   createdQuizzes: CreatedQuizLink[];
@@ -36,130 +33,121 @@ interface OverviewViewProps {
 export const OverviewView: React.FC<OverviewViewProps> = ({
   isConnected,
   onNavigate,
-  onRouteDocument,
-  lastUploadedDoc,
+  draftBadges,
   undoRuns,
   scripts,
   createdQuizzes,
   createdSlides,
 }) => {
-  const [targetPreference, setTargetPreference] = useState<
-    'auto' | 'quiz' | 'slides' | 'classroom'
-  >('auto');
-
   const activeUndoRuns = undoRuns.filter((r) => r.status === 'applied');
   const totalMovedFiles = undoRuns.reduce((acc, r) => acc + r.moves.length, 0);
 
-  const handleUniversalUpload = (doc: ParsedDocument) => {
-    const chosenTarget =
-      targetPreference === 'auto' ? doc.suggestedWorkflow : targetPreference;
-    onRouteDocument(doc, chosenTarget);
-  };
-
   return (
     <div className="mx-auto max-w-6xl space-y-10">
-      {/* Studio Lead Section */}
-      <section className="grid grid-cols-1 items-stretch gap-8 lg:grid-cols-12">
-        <div className="flex flex-col justify-between lg:col-span-5">
-          <div>
+      {/* Studio Introduction */}
+      <section className="rounded-xl border border-[#E4DDD0] bg-white p-7 sm:p-8">
+        <div className="flex flex-col justify-between gap-6 lg:flex-row lg:items-end">
+          <div className="max-w-3xl">
             <p className="text-xs font-medium text-[#5A6570]">
               Teacher Prep Studio · Zero Student Data Collection
             </p>
             <h1 className="mt-2 font-editorial text-3xl font-semibold tracking-tight text-[#1C242B] sm:text-4xl">
-              Automate weekly prep without risking a single file.
+              How Chalkline Works
             </h1>
-            <p className="mt-4 text-[15px] leading-relaxed text-[#5A6570]">
-              Insert any PDF, photo, Word doc, or lesson notes to generate draft Quizzes,
-              Google Slides, or Classroom units for your review. When you&apos;re happy with a
-              draft, approve it to build out automatically with Google Apps Script or direct
-              Google Workspace sync.
+            <p className="mt-3 text-[15px] leading-relaxed text-[#5A6570]">
+              Chalkline turns your everyday teaching files—uploaded from your computer or
+              grabbed straight from Google Drive—into ready-to-review Google Quizzes,
+              Google Slides decks, Classroom unit structures, and tidy Drive folders. Nothing
+              is ever published or modified until you review and approve it.
             </p>
           </div>
 
-          <div className="mt-6 border-t border-[#E4DDD0] pt-5">
-            <div className="flex items-start gap-3 text-xs leading-relaxed text-[#5A6570]">
-              <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#2D6A54]" />
-              <p>
-                <span className="font-semibold text-[#1C242B]">Privacy by design:</span>{' '}
-                Chalkline never requests student rosters, quiz responses, or guardian records,
-                and never calls Google Drive delete or trash actions.
-              </p>
-            </div>
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => onNavigate('quiz')}
+              className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#2D6A54] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#235342] whitespace-nowrap shrink-0"
+            >
+              <span>Open Quiz Builder</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('slides')}
+              className="inline-flex h-10 items-center gap-2 rounded-lg border border-[#D7CFC1] bg-[#FAF8F4] px-4 text-xs font-semibold text-[#1C242B] transition-colors hover:border-[#2D6A54] hover:bg-white whitespace-nowrap shrink-0"
+            >
+              <span>Open Slides Builder</span>
+            </button>
           </div>
         </div>
 
-        {/* Focal Anchor: Universal Upload -> AI Interpret -> Auto-Draft */}
-        <div className="flex flex-col justify-between gap-4 rounded-xl border border-[#E4DDD0] bg-white p-6 lg:col-span-7">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-[#1C242B]">
-              What should AI create?
-            </span>
-            <div className="flex flex-wrap items-center gap-1 rounded-lg bg-[#F2EDE4] p-1">
-              {(
-                [
-                  { id: 'auto', label: 'Auto-Detect' },
-                  { id: 'quiz', label: 'Quiz' },
-                  { id: 'slides', label: 'Slides' },
-                  { id: 'classroom', label: 'Classroom' },
-                ] as const
-              ).map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => setTargetPreference(opt.id)}
-                  className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                    targetPreference === opt.id
-                      ? 'bg-white text-[#1C242B] shadow-xs'
-                      : 'text-[#5A6570] hover:text-[#1C242B]'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
+        {/* Three-Step Walkthrough */}
+        <div className="mt-7 grid grid-cols-1 gap-5 border-t border-[#E4DDD0] pt-7 md:grid-cols-3">
+          <div className="rounded-lg border border-[#E4DDD0] bg-[#FAF8F4] p-5">
+            <div className="flex items-center justify-between">
+              <FolderOpen className="h-5 w-5 text-[#2D6A54]" />
+              <span className="font-mono text-xs font-medium text-[#5A6570] tabular-nums">
+                STEP 01
+              </span>
             </div>
+            <h2 className="mt-3.5 text-base font-semibold text-[#1C242B]">
+              Upload or Grab From Drive
+            </h2>
+            <p className="mt-1.5 text-xs leading-relaxed text-[#5A6570]">
+              Pick any builder below, then drop a local file (PDF, photo, Word, PowerPoint,
+              Excel, audio, video, or notes) or pull files directly from your Google Drive.
+            </p>
           </div>
 
-          <FileDropzone
-            onDocumentParsed={handleUniversalUpload}
-            title="Upload anything — AI interprets and drafts it for your review"
-            subtitle="Drop a PDF, photo, whiteboard scan, Word/PowerPoint/Excel file, voice memo, video, or notes. AI picks the best output and generates a draft to approve."
-          />
-
-          {lastUploadedDoc && (
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#E4DDD0] pt-3.5 text-xs">
-              <div className="min-w-0">
-                <p className="truncate font-semibold text-[#1C242B]">
-                  Last uploaded: {lastUploadedDoc.fileName}
-                </p>
-                <p className="truncate text-[#5A6570]">{lastUploadedDoc.summary}</p>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => onRouteDocument(lastUploadedDoc, 'quiz')}
-                  className="font-semibold text-[#2D6A54] hover:underline whitespace-nowrap"
-                >
-                  Quiz
-                </button>
-                <span className="text-[#D7CFC1]" aria-hidden="true">·</span>
-                <button
-                  type="button"
-                  onClick={() => onRouteDocument(lastUploadedDoc, 'slides')}
-                  className="font-semibold text-[#2D6A54] hover:underline whitespace-nowrap"
-                >
-                  Slides
-                </button>
-                <span className="text-[#D7CFC1]" aria-hidden="true">·</span>
-                <button
-                  type="button"
-                  onClick={() => onRouteDocument(lastUploadedDoc, 'classroom')}
-                  className="font-semibold text-[#2D6A54] hover:underline whitespace-nowrap"
-                >
-                  Classroom
-                </button>
-              </div>
+          <div className="rounded-lg border border-[#E4DDD0] bg-[#FAF8F4] p-5">
+            <div className="flex items-center justify-between">
+              <Wand2 className="h-5 w-5 text-[#2D6A54]" />
+              <span className="font-mono text-xs font-medium text-[#5A6570] tabular-nums">
+                STEP 02
+              </span>
             </div>
-          )}
+            <h2 className="mt-3.5 text-base font-semibold text-[#1C242B]">
+              Review &amp; Refine the Draft
+            </h2>
+            <p className="mt-1.5 text-xs leading-relaxed text-[#5A6570]">
+              AI reads your source material and generates an editable preview—questions and
+              answer keys, themed slides with speaker notes, or course topics. Your drafts
+              stay saved even when you switch tools.
+            </p>
+          </div>
+
+          <div className="rounded-lg border border-[#E4DDD0] bg-[#FAF8F4] p-5">
+            <div className="flex items-center justify-between">
+              <FileCheck2 className="h-5 w-5 text-[#2D6A54]" />
+              <span className="font-mono text-xs font-medium text-[#5A6570] tabular-nums">
+                STEP 03
+              </span>
+            </div>
+            <h2 className="mt-3.5 text-base font-semibold text-[#1C242B]">
+              Approve &amp; Build in Google
+            </h2>
+            <p className="mt-1.5 text-xs leading-relaxed text-[#5A6570]">
+              When you&apos;re happy with your draft, approve it to export a ready-to-run
+              Google Apps Script (.gs) or sync directly into Google Forms, Slides, Drive,
+              or Classroom.
+            </p>
+          </div>
+        </div>
+
+        {/* Privacy Guarantee Footer */}
+        <div className="mt-6 flex flex-wrap items-start justify-between gap-4 border-t border-[#E4DDD0] pt-5 text-xs text-[#5A6570]">
+          <div className="flex items-start gap-2.5 max-w-2xl leading-relaxed">
+            <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#2D6A54]" />
+            <p>
+              <span className="font-semibold text-[#1C242B]">Privacy &amp; safety by design:</span>{' '}
+              Chalkline never requests student rosters, quiz responses, or student emails,
+              never deletes or trashes Google Drive files, and keeps a one-click Undo Log for
+              every Drive organization run.
+            </p>
+          </div>
+          <span className="font-mono text-[11px] text-[#5A6570] whitespace-nowrap">
+            {isConnected ? 'Google Workspace connected' : 'Offline .gs export ready'}
+          </span>
         </div>
       </section>
 
@@ -167,12 +155,10 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
       <section className="space-y-4">
         <div className="flex items-baseline justify-between border-b border-[#E4DDD0] pb-3">
           <h2 className="font-editorial text-xl font-semibold text-[#1C242B]">
-            Workspace Tools
+            Choose a Workspace Tool
           </h2>
           <span className="text-xs text-[#5A6570]">
-            {isConnected
-              ? 'Google Workspace connected · Direct sync and .gs export enabled'
-              : 'Works offline with .gs export · Sign in anytime for one-click sync'}
+            All studios support local uploads, Google Drive files, and pasted notes
           </span>
         </div>
 
@@ -191,12 +177,14 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 Quiz Builder
               </h3>
               <p className="mt-1.5 text-xs leading-relaxed text-[#5A6570]">
-                Extract questions or generate auto-graded Google Quizzes from local files or
-                Google Drive.
+                Extract existing questions or generate auto-graded Google Forms Quizzes from
+                uploads or Google Drive files.
               </p>
             </div>
             <div className="mt-5 flex items-center justify-between border-t border-[#E4DDD0] pt-3 text-xs font-semibold text-[#2D6A54]">
-              <span>Open Quiz Studio</span>
+              <span>
+                {draftBadges.quiz ? `Resume Draft (${draftBadges.quiz})` : 'Open Quiz Studio'}
+              </span>
               <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
             </div>
           </button>
@@ -215,12 +203,16 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 Slides Builder
               </h3>
               <p className="mt-1.5 text-xs leading-relaxed text-[#5A6570]">
-                Turn lesson plans or readings into themed Google Slides decks complete with
-                speaker notes.
+                Turn lesson plans, readings, or Drive docs into themed Google Slides decks
+                complete with speaker notes.
               </p>
             </div>
             <div className="mt-5 flex items-center justify-between border-t border-[#E4DDD0] pt-3 text-xs font-semibold text-[#2D6A54]">
-              <span>Open Slides Studio</span>
+              <span>
+                {draftBadges.slides
+                  ? `Resume Draft (${draftBadges.slides})`
+                  : 'Open Slides Studio'}
+              </span>
               <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
             </div>
           </button>
@@ -239,12 +231,16 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 Drive Organizer
               </h3>
               <p className="mt-1.5 text-xs leading-relaxed text-[#5A6570]">
-                Sweep all loose Drive files into sensible folders with zero deletions and
-                one-click undo.
+                Sweep loose files in Google Drive into clean, sensible folders with zero
+                deletions and a full rollback Undo Log.
               </p>
             </div>
             <div className="mt-5 flex items-center justify-between border-t border-[#E4DDD0] pt-3 text-xs font-semibold text-[#2D6A54]">
-              <span>Sweep Loose Files</span>
+              <span>
+                {draftBadges.drive
+                  ? `Resume Plan (${draftBadges.drive})`
+                  : 'Sweep Loose Files'}
+              </span>
               <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
             </div>
           </button>
@@ -263,12 +259,16 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 Classroom Builder
               </h3>
               <p className="mt-1.5 text-xs leading-relaxed text-[#5A6570]">
-                Turn a syllabus into a draft Google Classroom with ordered topics and
-                materials.
+                Turn a local or Drive syllabus into an unpublished draft Google Classroom with
+                ordered topics and materials.
               </p>
             </div>
             <div className="mt-5 flex items-center justify-between border-t border-[#E4DDD0] pt-3 text-xs font-semibold text-[#2D6A54]">
-              <span>Build Classroom</span>
+              <span>
+                {draftBadges.classroom
+                  ? `Resume Draft (${draftBadges.classroom})`
+                  : 'Build Classroom'}
+              </span>
               <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
             </div>
           </button>
@@ -297,10 +297,10 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           scripts.length === 0 &&
           undoRuns.length === 0 ? (
             <div className="py-8 text-center">
-              <p className="text-sm font-medium text-[#1C242B]">No studio runs yet</p>
+              <p className="text-sm font-medium text-[#1C242B]">No completed builds yet</p>
               <p className="mt-1 text-xs text-[#5A6570]">
-                Drop a file above or open any tool to build your first quiz, slide deck,
-                Drive sweep, or Classroom blueprint.
+                Open any tool above to generate your first quiz, slide deck, Drive sweep, or
+                Classroom blueprint.
               </p>
             </div>
           ) : (

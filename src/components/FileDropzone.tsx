@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { Upload, FileText, Loader2, AlertCircle } from 'lucide-react';
+import { fetchApiJson } from '../lib/apiClient';
 import type { ParsedDocument } from '../types';
 
 interface FileDropzoneProps {
@@ -32,30 +33,16 @@ export const FileDropzone: React.FC<FileDropzoneProps> = ({
       const formData = new FormData();
       formData.append('file', file);
 
-      const res = await fetch('/api/documents/parse', {
-        method: 'POST',
-        body: formData,
-      });
+      const data = await fetchApiJson<ParsedDocument>(
+        '/api/documents/parse',
+        {
+          method: 'POST',
+          body: formData,
+        },
+        'Could not extract content from this file.'
+      );
 
-      const rawText = await res.text();
-      let data: Record<string, unknown> = {};
-      try {
-        data = JSON.parse(rawText);
-      } catch {
-        throw new Error(
-          res.ok
-            ? 'Received an unexpected response while reading the file.'
-            : `Upload failed (${res.status}). Make sure the file is under 20 MB and try again.`
-        );
-      }
-
-      if (!res.ok) {
-        throw new Error(
-          String(data.error || 'Could not extract content from this file.')
-        );
-      }
-
-      onDocumentParsed(data as unknown as ParsedDocument);
+      onDocumentParsed(data);
     } catch (err) {
       setError(
         err instanceof Error

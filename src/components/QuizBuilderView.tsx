@@ -7,30 +7,25 @@ import {
   ChevronDown,
   Code2,
   Send,
-  FileText,
   Sparkles,
   Loader2,
   Check,
   CheckCircle2,
   ExternalLink,
-  FolderOpen,
   AlertCircle,
   GraduationCap,
   RefreshCw,
+  Square,
 } from 'lucide-react';
 import { FileDropzone } from './FileDropzone';
+import { DriveFilePicker } from './DriveFilePicker';
 import { StudioStepBar } from './StudioStepBar';
+import { fetchApiJson } from '../lib/apiClient';
 import { generateQuizAppsScript } from '../lib/appsScriptGenerator';
-import {
-  createGoogleQuiz,
-  importDriveFileContent,
-  listDriveSourceFiles,
-  type DriveSourceFilter,
-} from '../lib/googleWorkspace';
+import { createGoogleQuiz } from '../lib/googleWorkspace';
 import type {
   ConfirmActionConfig,
   CreatedQuizLink,
-  DriveSourceFile,
   ParsedDocument,
   QuestionType,
   QuizDraft,
@@ -43,6 +38,7 @@ interface QuizBuilderViewProps {
   onRequestSignIn: () => void;
   incomingDoc: ParsedDocument | null;
   onConsumeIncomingDoc: () => void;
+  onDocumentLoaded?: (doc: ParsedDocument) => void;
   onOpenScript: (payload: {
     title: string;
     category: 'quiz';
@@ -52,6 +48,7 @@ interface QuizBuilderViewProps {
   onRequestConfirm: (config: ConfirmActionConfig) => void;
   onQuizCreated: (link: CreatedQuizLink) => void;
   onSendQuizToClassroom: (quizLink: CreatedQuizLink) => void;
+  onDraftBadgeChange?: (badge: string | null) => void;
   onToast: (
     type: 'success' | 'error' | 'info',
     title: string,
@@ -61,6 +58,10 @@ interface QuizBuilderViewProps {
   ) => void;
 }
 
+const QUIZ_DRAFT_STORAGE_KEY = 'chalkline_draft_quiz_v1';
+const QUESTION_BATCH_SIZE = 10;
+const MAX_QUIZ_QUESTIONS = 100;
+
 const QUESTION_TYPE_LABELS: Record<QuestionType, string> = {
   multiple_choice: 'Multiple Choice',
   checkbox: 'Checkboxes (Multi-Select)',
@@ -68,14 +69,10 @@ const QUESTION_TYPE_LABELS: Record<QuestionType, string> = {
   paragraph: 'Paragraph Response',
 };
 
-function friendlyDriveType(mime: string): string {
-  const m = mime.toLowerCase();
-  if (m.includes('document')) return 'Google Doc';
-  if (m.includes('presentation')) return 'Google Slides';
-  if (m.includes('pdf')) return 'PDF';
-  if (m.includes('wordprocessingml')) return 'Word (.docx)';
-  if (m.startsWith('image/')) return 'Image';
-  return 'Text';
+interface GenerationProgress {
+  label: string;
+  completed: number;
+  total: number;
 }
 
 export const QuizBuilderView: React.FC<QuizBuilderViewProps> = ({
@@ -83,10 +80,12 @@ export const QuizBuilderView: React.FC<QuizBuilderViewProps> = ({
   onRequestSignIn,
   incomingDoc,
   onConsumeIncomingDoc,
+  onDocumentLoaded,
   onOpenScript,
   onRequestConfirm,
   onQuizCreated,
   onSendQuizToClassroom,
+  onDraftBadgeChange,
   onToast,
 }) => {
   const [sourceTab, setSourceTab] = useState<'upload' | 'paste' | 'gdocs'>('upload');
@@ -102,30 +101,50 @@ export const QuizBuilderView: React.FC<QuizBuilderViewProps> = ({
   ]);
   const [customInstructions, setCustomInstructions] = useState('');
   const [isGenerating, setIsGenerating] = useState(false);
+  const [generationProgress, setGenerationProgress] = useState<GenerationProgress | null>(null);
+  const [remainingQuestionsToResume, setRemainingQuestionsToResume] = useState(0);
   const [buildError, setBuildError] = useState<string | null>(null);
+  const [syncProgressLabel, setSyncProgressLabel] = useState<string | null>(null);
 
-  // Upgraded multi-format Google Drive picker state
-  const [driveFiles, setDriveFiles] = useState<DriveSourceFile[]>([]);
-  const [docSearch, setDocSearch] = useState('');
-  const [driveFilter, setDriveFilter] = useState<DriveSourceFilter>('all');
-  const [isLoadingDocs, setIsLoadingDocs] = useState(false);
-  const [driveError, setDriveError] = useState<string | null>(null);
-  const [importingDocId, setImportingDocId] = useState<string | null>(null);
+  const stopRequestedRef = useRef(false);
 
-  // Active editable quiz draft
-  const [quiz, setQuiz] = useState<QuizDraft | null>(null);
+  // Active editable quiz draft (restored across reloads via sessionStorage with quota protection)
+  const [quiz, setQuiz] = useState<QuizDraft | null>(() => {
+    try {
+      const saved = sessionStorage.getItem(QUIZ_DRAFT_STORAGE_KEY);
+      return saved ? (JSON.parse(saved) as QuizDraft) : null;
+    } catch {
+      return null;
+    }
+  });
   const [lastCreatedLink, setLastCreatedLink] = useState<CreatedQuizLink | null>(null);
   const [scriptApproved, setScriptApproved] = useState(false);
   const reviewSectionRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    try {
+      if (quiz) {
+        sessionStorage.setItem(QUIZ_DRAFT_STORAGE_KEY, JSON.stringify(quiz));
+      } else {
+        sessionStorage.removeItem(QUIZ_DRAFT_STORAGE_KEY);
+      }
+    } catch {
+      // ignore storage errors
+    }
+    onDraftBadgeChange?.(quiz ? `${quiz.questions.length} Qs` : null);
+  }, [quiz, onDraftBadgeChange]);
 
   const handleBuildQuiz = async (override?: {
     text?: string;
     name?: string;
     mode?: QuizMode;
+    continueExisting?: boolean;
+    targetCountOverride?: number;
   }) => {
     const activeText = override?.text ?? sourceText;
     const activeName = override?.name ?? sourceName;
     const activeMode = override?.mode ?? mode;
+    const continueExisting = Boolean(override?.continueExisting && quiz);
 
     setBuildError(null);
     if (activeText.trim().length < 20) {
@@ -133,40 +152,169 @@ export const QuizBuilderView: React.FC<QuizBuilderViewProps> = ({
       return;
     }
 
+    const clampedCount = Math.max(
+      1,
+      Math.min(MAX_QUIZ_QUESTIONS, Number(override?.targetCountOverride ?? questionCount) || 8)
+    );
+    const existingQuestions = continueExisting && quiz ? [...quiz.questions] : [];
+    const targetTotal =
+      activeMode === 'generate'
+        ? Math.min(MAX_QUIZ_QUESTIONS, continueExisting ? existingQuestions.length + remainingQuestionsToResume : clampedCount)
+        : MAX_QUIZ_QUESTIONS;
+
+    stopRequestedRef.current = false;
     setIsGenerating(true);
     setScriptApproved(false);
+    setRemainingQuestionsToResume(0);
+
+    let workingQuiz: QuizDraft | null = continueExisting && quiz ? { ...quiz, questions: existingQuestions } : null;
+    const collectedQuestions: QuizQuestion[] = [...existingQuestions];
+
     try {
-      const res = await fetch('/api/quiz/build', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          sourceText: activeText,
-          sourceName: activeName || 'Teacher Document',
-          mode: activeMode,
-          questionCount,
-          difficulty,
-          questionTypes: selectedTypes,
-          customInstructions,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Failed to build quiz draft.');
+      if (activeMode === 'generate') {
+        const remainingNeeded = Math.max(1, targetTotal - collectedQuestions.length);
+        const totalBatches = Math.ceil(remainingNeeded / QUESTION_BATCH_SIZE);
+
+        for (let b = 0; b < totalBatches; b++) {
+          if (stopRequestedRef.current) break;
+          const stillNeeded = targetTotal - collectedQuestions.length;
+          if (stillNeeded <= 0) break;
+          const batchSize = Math.min(QUESTION_BATCH_SIZE, stillNeeded);
+
+          setGenerationProgress({
+            label:
+              totalBatches > 1
+                ? `Generating batch ${b + 1} of ${totalBatches} (${collectedQuestions.length} of ${targetTotal} questions ready)...`
+                : `Generating ${batchSize} quiz questions...`,
+            completed: collectedQuestions.length,
+            total: targetTotal,
+          });
+
+          const batchData = await fetchApiJson<QuizDraft>(
+            '/api/quiz/build',
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                sourceText: activeText,
+                sourceName: activeName || 'Teacher Document',
+                mode: 'generate',
+                questionCount: batchSize,
+                difficulty,
+                questionTypes: selectedTypes,
+                customInstructions,
+                excludePrompts: collectedQuestions.map((q) => q.prompt.slice(0, 90)),
+                batchNumber: b + 1,
+                totalBatches,
+              }),
+            },
+            'Failed to build quiz draft.'
+          );
+
+          const batchQuestions = batchData.questions.slice(0, stillNeeded);
+          collectedQuestions.push(...batchQuestions);
+
+          workingQuiz = workingQuiz
+            ? { ...workingQuiz, questions: [...collectedQuestions] }
+            : { ...batchData, questions: [...collectedQuestions] };
+
+          setQuiz(workingQuiz);
+          setLastCreatedLink(null);
+
+          if (b === 0) {
+            setTimeout(() => {
+              reviewSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }, 100);
+          }
+          if (batchQuestions.length === 0) break;
+        }
+      } else {
+        // Extract mode: supports large worksheets up to 100 questions via fast 10-question passes
+        const maxPasses = 10;
+        for (let pass = 0; pass < maxPasses; pass++) {
+          if (stopRequestedRef.current) break;
+          if (collectedQuestions.length >= MAX_QUIZ_QUESTIONS) break;
+
+          setGenerationProgress({
+            label:
+              pass === 0
+                ? 'Extracting questions and answer keys from document...'
+                : `Checking for additional questions (pass ${pass + 1}, ${collectedQuestions.length} extracted so far)...`,
+            completed: collectedQuestions.length,
+            total: Math.max(collectedQuestions.length + QUESTION_BATCH_SIZE, QUESTION_BATCH_SIZE),
+          });
+
+          const passData = await fetchApiJson<QuizDraft>(
+            '/api/quiz/build',
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                sourceText: activeText,
+                sourceName: activeName || 'Teacher Document',
+                mode: 'extract',
+                questionCount: QUESTION_BATCH_SIZE,
+                difficulty,
+                questionTypes: selectedTypes,
+                customInstructions,
+                excludePrompts: collectedQuestions.map((q) => q.prompt.slice(0, 90)),
+                batchNumber: pass + 1,
+                totalBatches: maxPasses,
+              }),
+            },
+            'Failed to extract quiz draft.'
+          );
+
+          const newlyExtracted = passData.questions.slice(
+            0,
+            MAX_QUIZ_QUESTIONS - collectedQuestions.length
+          );
+          if (newlyExtracted.length === 0) break;
+
+          collectedQuestions.push(...newlyExtracted);
+          workingQuiz = workingQuiz
+            ? { ...workingQuiz, questions: [...collectedQuestions] }
+            : { ...passData, questions: [...collectedQuestions] };
+          setQuiz(workingQuiz);
+          setLastCreatedLink(null);
+
+          if (pass === 0) {
+            setTimeout(() => {
+              reviewSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }, 100);
+          }
+
+          // If fewer than 8 questions were returned in this pass, we've extracted all of them
+          if (newlyExtracted.length < 8) break;
+        }
       }
-      setQuiz(data as QuizDraft);
-      setLastCreatedLink(null);
-      onToast(
-        'success',
-        'Quiz draft ready for review',
-        `${(data as QuizDraft).questions.length} questions prepared. Review below and approve to build.`
-      );
-      setTimeout(() => {
-        reviewSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }, 100);
+
+      if (workingQuiz) {
+        const stoppedEarly = stopRequestedRef.current;
+        onToast(
+          stoppedEarly ? 'info' : 'success',
+          stoppedEarly ? 'Stopped early — kept completed questions' : 'Quiz draft ready for review',
+          `${collectedQuestions.length} questions prepared. Review below and approve to build.`
+        );
+      }
     } catch (err) {
-      setBuildError(err instanceof Error ? err.message : 'Unable to build quiz draft.');
+      const msg = err instanceof Error ? err.message : 'Unable to build quiz draft.';
+      if (workingQuiz && collectedQuestions.length > 0) {
+        const remaining =
+          activeMode === 'generate'
+            ? Math.max(0, targetTotal - collectedQuestions.length)
+            : 0;
+        setRemainingQuestionsToResume(remaining);
+        setBuildError(
+          `Saved ${collectedQuestions.length} completed questions before an error occurred: ${msg}`
+        );
+      } else {
+        setBuildError(msg);
+      }
     } finally {
       setIsGenerating(false);
+      setGenerationProgress(null);
+      stopRequestedRef.current = false;
     }
   };
 
@@ -186,72 +334,6 @@ export const QuizBuilderView: React.FC<QuizBuilderViewProps> = ({
       });
     }
   }, [incomingDoc, onConsumeIncomingDoc]);
-
-  const handleLoadDriveFiles = async (
-    query = docSearch,
-    filter = driveFilter
-  ) => {
-    if (!accessToken) return;
-    setIsLoadingDocs(true);
-    setDriveError(null);
-    try {
-      const files = await listDriveSourceFiles(accessToken, query, filter);
-      setDriveFiles(files);
-    } catch (err) {
-      const msg =
-        err instanceof Error
-          ? err.message
-          : 'Could not fetch files from Google Drive.';
-      setDriveError(msg);
-    } finally {
-      setIsLoadingDocs(false);
-    }
-  };
-
-  useEffect(() => {
-    if (sourceTab === 'gdocs' && accessToken) {
-      void handleLoadDriveFiles(docSearch, driveFilter);
-    }
-  }, [sourceTab, accessToken, driveFilter]);
-
-  const handleImportDriveFile = async (file: DriveSourceFile) => {
-    if (!accessToken) return;
-    setImportingDocId(file.id);
-    setDriveError(null);
-    try {
-      const result = await importDriveFileContent(accessToken, file);
-      if (!result.text) {
-        throw new Error(
-          `"${file.name}" appears empty or has no extractable text.`
-        );
-      }
-      const numberedLines = (result.text.match(/^\s*(?:Q?\d+[\.\)]|\([a-d]\))/gim) || []).length;
-      const detectedMode: QuizMode = numberedLines >= 2 ? 'extract' : 'generate';
-      setSourceName(result.title);
-      setSourceText(result.text);
-      setMode(detectedMode);
-      setSourceTab('paste');
-      onToast(
-        'info',
-        `Imported "${result.title}"`,
-        'Automatically drafting quiz questions for your review...'
-      );
-      void handleBuildQuiz({
-        text: result.text,
-        name: result.title,
-        mode: detectedMode,
-      });
-    } catch (err) {
-      const msg =
-        err instanceof Error
-          ? err.message
-          : `Failed to fetch "${file.name}" from Google Drive.`;
-      setDriveError(msg);
-      onToast('error', 'Failed to import file', msg);
-    } finally {
-      setImportingDocId(null);
-    }
-  };
 
   const toggleQuestionType = (qt: QuestionType) => {
     setSelectedTypes((prev) => {
@@ -389,7 +471,9 @@ export const QuizBuilderView: React.FC<QuizBuilderViewProps> = ({
       confirmLabel: 'Create Google Quiz',
       onConfirm: async () => {
         try {
-          const result = await createGoogleQuiz(accessToken, quiz);
+          const result = await createGoogleQuiz(accessToken, quiz, (label) => {
+            setSyncProgressLabel(label);
+          });
           const linkRecord: CreatedQuizLink = {
             formId: result.formId,
             title: quiz.title || 'Untitled Teacher Quiz',
@@ -402,7 +486,7 @@ export const QuizBuilderView: React.FC<QuizBuilderViewProps> = ({
           onToast(
             'success',
             'Google Quiz created',
-            `"${linkRecord.title}" is live in your Google Forms.`,
+            `"${linkRecord.title}" is live in Google Forms.`,
             linkRecord.editUrl,
             'Open in Google Forms'
           );
@@ -410,6 +494,8 @@ export const QuizBuilderView: React.FC<QuizBuilderViewProps> = ({
           const msg = err instanceof Error ? err.message : 'Google Forms API error.';
           onToast('error', 'Could not create Google Quiz', msg);
           throw err;
+        } finally {
+          setSyncProgressLabel(null);
         }
       },
     });
@@ -470,6 +556,14 @@ export const QuizBuilderView: React.FC<QuizBuilderViewProps> = ({
         currentStep={lastCreatedLink || scriptApproved ? 3 : quiz ? 2 : 1}
         labels={['Insert File or Notes', 'Review & Edit Quiz', 'Approve & Build']}
       />
+
+      {/* Sync Progress Banner */}
+      {syncProgressLabel && (
+        <div className="flex items-center gap-3 rounded-xl border border-[#C6DFD1] bg-[#EBF3EF] px-5 py-3.5 text-sm text-[#235342]">
+          <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
+          <span className="font-medium">{syncProgressLabel}</span>
+        </div>
+      )}
 
       {/* Created Quiz Result Banner */}
       {lastCreatedLink && (
@@ -562,8 +656,8 @@ export const QuizBuilderView: React.FC<QuizBuilderViewProps> = ({
             {sourceTab === 'upload' && (
               <FileDropzone
                 compact
-                title="Drop a PDF, image, Word doc, or worksheet to auto-draft"
-                subtitle="Supports PDF, images (PNG/JPG/WEBP), DOCX, TXT, Markdown, CSV, RTF, and HTML. Drafts generate automatically."
+                title="Drop any file — PDF, photo, Word, PowerPoint, audio, or notes"
+                subtitle="AI interprets virtually any teaching file up to 25 MB and drafts quiz questions automatically."
                 onDocumentParsed={(doc) => {
                   const detectedMode: QuizMode =
                     doc.detectedQuestionsCount >= 2 ? 'extract' : 'generate';
@@ -571,6 +665,7 @@ export const QuizBuilderView: React.FC<QuizBuilderViewProps> = ({
                   setSourceText(doc.extractedText);
                   setMode(detectedMode);
                   setSourceTab('paste');
+                  onDocumentLoaded?.(doc);
                   onToast(
                     'info',
                     `Loaded ${doc.fileName}`,
@@ -612,144 +707,41 @@ export const QuizBuilderView: React.FC<QuizBuilderViewProps> = ({
             )}
 
             {sourceTab === 'gdocs' && (
-              <div className="space-y-3.5">
-                {!accessToken ? (
-                  <div className="rounded-lg border border-[#E4DDD0] bg-[#FAF8F4] p-6 text-center">
-                    <FolderOpen className="mx-auto h-6 w-6 text-[#2D6A54]" />
-                    <p className="mt-2 text-sm font-semibold text-[#1C242B]">
-                      Connect Google Workspace to fetch Drive files
-                    </p>
-                    <p className="mt-1 text-xs text-[#5A6570]">
-                      Import Google Docs, Google Slides, PDFs, Word docs, or text notes directly
-                      from your Google Drive.
-                    </p>
-                    <button
-                      type="button"
-                      onClick={onRequestSignIn}
-                      className="mt-4 inline-flex h-9 items-center rounded-lg bg-[#2D6A54] px-4 text-xs font-semibold text-white hover:bg-[#235342]"
-                    >
-                      Sign in with Google
-                    </button>
-                  </div>
-                ) : (
-                  <>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <input
-                        type="text"
-                        value={docSearch}
-                        onChange={(e) => setDocSearch(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter')
-                            void handleLoadDriveFiles(docSearch, driveFilter);
-                        }}
-                        placeholder="Search Docs, PDFs, Word docs, or Slides..."
-                        className="h-9 min-w-[180px] flex-1 rounded-lg border border-[#D7CFC1] bg-[#FAF8F4] px-3 text-sm text-[#1C242B] focus:border-[#2D6A54] focus:bg-white focus:outline-none"
-                      />
-                      <select
-                        value={driveFilter}
-                        onChange={(e) =>
-                          setDriveFilter(e.target.value as DriveSourceFilter)
-                        }
-                        className="h-9 rounded-lg border border-[#D7CFC1] bg-white px-2.5 text-xs font-semibold text-[#1C242B] focus:border-[#2D6A54] focus:outline-none"
-                      >
-                        <option value="all">All Formats</option>
-                        <option value="docs">Google Docs</option>
-                        <option value="pdf_docx">PDF &amp; Word</option>
-                        <option value="slides">Google Slides</option>
-                      </select>
-                      <button
-                        type="button"
-                        onClick={() => void handleLoadDriveFiles(docSearch, driveFilter)}
-                        disabled={isLoadingDocs}
-                        className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#D7CFC1] bg-white px-3 text-xs font-semibold text-[#1C242B] hover:bg-[#F2EDE4] whitespace-nowrap shrink-0"
-                      >
-                        <RefreshCw
-                          className={`h-3.5 w-3.5 ${isLoadingDocs ? 'animate-spin' : ''}`}
-                        />
-                        <span>Fetch</span>
-                      </button>
-                    </div>
-
-                    {driveError && (
-                      <div
-                        role="alert"
-                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#EBCBCB] bg-[#FDF5F5] px-3.5 py-2.5 text-xs text-[#992626]"
-                      >
-                        <span className="flex items-center gap-2">
-                          <AlertCircle className="h-4 w-4 shrink-0" />
-                          <span>{driveError}</span>
-                        </span>
-                        <div className="flex items-center gap-3">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              void handleLoadDriveFiles(docSearch, driveFilter)
-                            }
-                            className="font-semibold underline hover:text-[#7A1C1C]"
-                          >
-                            Retry
-                          </button>
-                          <button
-                            type="button"
-                            onClick={onRequestSignIn}
-                            className="font-semibold underline hover:text-[#7A1C1C]"
-                          >
-                            Reconnect Google
-                          </button>
-                        </div>
-                      </div>
-                    )}
-
-                    {isLoadingDocs ? (
-                      <div className="space-y-2 py-4">
-                        {[1, 2, 3].map((n) => (
-                          <div
-                            key={n}
-                            className="h-11 animate-pulse rounded-lg bg-[#F2EDE4]"
-                          />
-                        ))}
-                      </div>
-                    ) : driveFiles.length === 0 ? (
-                      <p className="py-6 text-center text-xs text-[#5A6570]">
-                        No matching files found in Drive. Try switching the format filter to
-                        &ldquo;All Formats&rdquo; or upload a local file.
-                      </p>
-                    ) : (
-                      <div className="max-h-56 divide-y divide-[#E4DDD0] overflow-y-auto rounded-lg border border-[#E4DDD0]">
-                        {driveFiles.map((file) => (
-                          <div
-                            key={file.id}
-                            className="flex items-center justify-between gap-3 px-3.5 py-2.5 hover:bg-[#FAF8F4]"
-                          >
-                            <div className="flex min-w-0 items-center gap-2.5">
-                              <FileText className="h-4 w-4 shrink-0 text-[#2D6A54]" />
-                              <div className="min-w-0">
-                                <p className="truncate text-sm font-medium text-[#1C242B]">
-                                  {file.name}
-                                </p>
-                                <p className="text-[11px] text-[#5A6570]">
-                                  {friendlyDriveType(file.mimeType)}
-                                  {file.modifiedTime
-                                    ? ` · Updated ${new Date(file.modifiedTime).toLocaleDateString()}`
-                                    : ''}
-                                </p>
-                              </div>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => void handleImportDriveFile(file)}
-                              disabled={importingDocId === file.id}
-                              className="h-8 rounded-md border border-[#D7CFC1] bg-white px-3 text-xs font-semibold text-[#2D6A54] hover:border-[#2D6A54] hover:bg-[#EBF3EF] disabled:opacity-50 whitespace-nowrap shrink-0"
-                            >
-                              {importingDocId === file.id ? 'Reading...' : 'Import'}
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </>
-                )}
-              </div>
+              <DriveFilePicker
+                accessToken={accessToken}
+                onRequestSignIn={onRequestSignIn}
+                actionLabel="Grab & Draft"
+                onFileImported={({ title, text, summary, detectedQuestionsCount }) => {
+                  const qCount =
+                    detectedQuestionsCount ??
+                    (text.match(/^\s*(?:Q?\d+[\.\)]|\([a-d]\))/gim) || []).length;
+                  const detectedMode: QuizMode = qCount >= 2 ? 'extract' : 'generate';
+                  setSourceName(title);
+                  setSourceText(text);
+                  setMode(detectedMode);
+                  setSourceTab('paste');
+                  onDocumentLoaded?.({
+                    fileName: title,
+                    fileType: 'Google Drive',
+                    extractedText: text,
+                    charCount: text.length,
+                    wordCount: text.split(/\s+/).filter(Boolean).length,
+                    summary: summary || `Imported "${title}" from Google Drive.`,
+                    detectedQuestionsCount: qCount,
+                    suggestedWorkflow: 'quiz',
+                  });
+                  onToast(
+                    'info',
+                    `Grabbed "${title}" from Drive`,
+                    'Automatically drafting quiz questions for your review...'
+                  );
+                  void handleBuildQuiz({
+                    text,
+                    name: title,
+                    mode: detectedMode,
+                  });
+                }}
+              />
             )}
           </div>
         </div>
@@ -799,42 +791,77 @@ export const QuizBuilderView: React.FC<QuizBuilderViewProps> = ({
             </div>
 
             {mode === 'generate' && (
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label
-                    htmlFor="quiz-count"
-                    className="block text-xs font-semibold text-[#1C242B]"
-                  >
-                    Question Count
-                  </label>
-                  <input
-                    id="quiz-count"
-                    type="number"
-                    min={2}
-                    max={30}
-                    value={questionCount}
-                    onChange={(e) => setQuestionCount(Number(e.target.value) || 8)}
-                    className="mt-1.5 h-9 w-full rounded-lg border border-[#D7CFC1] bg-[#FAF8F4] px-3 font-mono text-sm text-[#1C242B] tabular-nums focus:border-[#2D6A54] focus:bg-white focus:outline-none"
-                  />
+              <div className="space-y-2.5">
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label
+                      htmlFor="quiz-count"
+                      className="block text-xs font-semibold text-[#1C242B]"
+                    >
+                      Question Count (1–100)
+                    </label>
+                    <input
+                      id="quiz-count"
+                      type="number"
+                      min={1}
+                      max={MAX_QUIZ_QUESTIONS}
+                      value={questionCount}
+                      onChange={(e) => {
+                        const val = Number(e.target.value);
+                        setQuestionCount(
+                          Number.isNaN(val) ? 1 : Math.max(1, Math.min(MAX_QUIZ_QUESTIONS, val))
+                        );
+                      }}
+                      className="mt-1.5 h-9 w-full rounded-lg border border-[#D7CFC1] bg-[#FAF8F4] px-3 font-mono text-sm text-[#1C242B] tabular-nums focus:border-[#2D6A54] focus:bg-white focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="quiz-difficulty"
+                      className="block text-xs font-semibold text-[#1C242B]"
+                    >
+                      Rigor Level
+                    </label>
+                    <select
+                      id="quiz-difficulty"
+                      value={difficulty}
+                      onChange={(e) => setDifficulty(e.target.value)}
+                      className="mt-1.5 h-9 w-full rounded-lg border border-[#D7CFC1] bg-[#FAF8F4] px-2.5 text-sm text-[#1C242B] focus:border-[#2D6A54] focus:bg-white focus:outline-none"
+                    >
+                      <option value="foundational">Foundational</option>
+                      <option value="grade-appropriate">Grade-Appropriate</option>
+                      <option value="honors-ap">Honors / AP Challenge</option>
+                    </select>
+                  </div>
                 </div>
-                <div>
-                  <label
-                    htmlFor="quiz-difficulty"
-                    className="block text-xs font-semibold text-[#1C242B]"
-                  >
-                    Rigor Level
-                  </label>
-                  <select
-                    id="quiz-difficulty"
-                    value={difficulty}
-                    onChange={(e) => setDifficulty(e.target.value)}
-                    className="mt-1.5 h-9 w-full rounded-lg border border-[#D7CFC1] bg-[#FAF8F4] px-2.5 text-sm text-[#1C242B] focus:border-[#2D6A54] focus:bg-white focus:outline-none"
-                  >
-                    <option value="foundational">Foundational</option>
-                    <option value="grade-appropriate">Grade-Appropriate</option>
-                    <option value="honors-ap">Honors / AP Challenge</option>
-                  </select>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] font-medium text-[#5A6570]">Presets:</span>
+                  {[10, 25, 50, 100].map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setQuestionCount(preset)}
+                      className={`h-7 rounded-md border px-2.5 font-mono text-xs tabular-nums transition-colors ${
+                        questionCount === preset
+                          ? 'border-[#2D6A54] bg-[#EBF3EF] font-semibold text-[#235342]'
+                          : 'border-[#E4DDD0] bg-[#FAF8F4] text-[#5A6570] hover:border-[#CFC6B6] hover:text-[#1C242B]'
+                      }`}
+                    >
+                      {preset}
+                    </button>
+                  ))}
                 </div>
+
+                {questionCount > QUESTION_BATCH_SIZE && (
+                  <p className="text-xs text-[#5A6570]">
+                    Automatically generated in{' '}
+                    <span className="font-mono font-medium text-[#1C242B] tabular-nums">
+                      {Math.ceil(questionCount / QUESTION_BATCH_SIZE)}
+                    </span>{' '}
+                    fast deduplicated batches of up to {QUESTION_BATCH_SIZE} questions.
+                  </p>
+                )}
               </div>
             )}
 
@@ -894,10 +921,22 @@ export const QuizBuilderView: React.FC<QuizBuilderViewProps> = ({
             {buildError && (
               <div
                 role="alert"
-                className="flex items-start gap-2 rounded-lg border border-[#EBCBCB] bg-[#FDF5F5] px-3 py-2.5 text-xs text-[#992626]"
+                className="space-y-2 rounded-lg border border-[#EBCBCB] bg-[#FDF5F5] px-3 py-2.5 text-xs text-[#992626]"
               >
-                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                <span>{buildError}</span>
+                <div className="flex items-start gap-2">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span>{buildError}</span>
+                </div>
+                {remainingQuestionsToResume > 0 && quiz && !isGenerating && (
+                  <button
+                    type="button"
+                    onClick={() => void handleBuildQuiz({ continueExisting: true })}
+                    className="inline-flex h-7 items-center gap-1.5 rounded-md border border-[#D7A9A9] bg-white px-2.5 text-xs font-semibold text-[#992626] hover:bg-[#FDF5F5]"
+                  >
+                    <RefreshCw className="h-3 w-3" />
+                    <span>Continue remaining {remainingQuestionsToResume} questions</span>
+                  </button>
+                )}
               </div>
             )}
 
@@ -919,26 +958,62 @@ export const QuizBuilderView: React.FC<QuizBuilderViewProps> = ({
                     : 'Generating Quiz Draft...'
                   : mode === 'extract'
                   ? 'Extract Quiz From Document'
-                  : 'Generate Quiz Draft'}
+                  : `Generate ${questionCount}-Question Draft`}
               </span>
             </button>
           </div>
         </div>
       </div>
 
-      {/* Auto-Generating Banner */}
+      {/* Auto-Generating & Batch Progress Banner */}
       <div ref={reviewSectionRef} />
       {isGenerating && (
-        <div className="flex items-center gap-3 rounded-xl border border-[#C6DFD1] bg-[#EBF3EF] px-5 py-4 text-sm text-[#235342]">
-          <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
-          <div>
-            <p className="font-semibold">
-              Generating quiz draft from {sourceName || 'your document'} for review...
-            </p>
-            <p className="text-xs text-[#235342]/80">
-              You can edit every question, answer key, and point value before approving the Google Script.
-            </p>
+        <div className="space-y-3 rounded-xl border border-[#C6DFD1] bg-[#EBF3EF] px-5 py-4 text-sm text-[#235342]">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
+              <div>
+                <p className="font-semibold">
+                  {generationProgress?.label ||
+                    `Generating quiz draft from ${sourceName || 'your document'} for review...`}
+                </p>
+                <p className="text-xs text-[#235342]/80">
+                  Questions appear below as each batch completes. You can edit every prompt and answer key before exporting.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                stopRequestedRef.current = true;
+              }}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#BDD6C8] bg-white px-3 text-xs font-semibold text-[#1C242B] transition-colors hover:bg-[#FAF8F4] whitespace-nowrap shrink-0"
+            >
+              <Square className="h-3 w-3 fill-current" />
+              <span>Stop &amp; Keep Completed</span>
+            </button>
           </div>
+          {generationProgress && generationProgress.total > 0 && (
+            <div className="space-y-1">
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#D3E5DC]">
+                <div
+                  className="h-full rounded-full bg-[#2D6A54] transition-all duration-300"
+                  style={{
+                    width: `${Math.min(
+                      100,
+                      Math.max(
+                        8,
+                        Math.round((generationProgress.completed / generationProgress.total) * 100)
+                      )
+                    )}%`,
+                  }}
+                />
+              </div>
+              <p className="font-mono text-[11px] text-[#235342] tabular-nums">
+                {generationProgress.completed} / {generationProgress.total} questions
+              </p>
+            </div>
+          )}
         </div>
       )}
 
@@ -959,6 +1034,17 @@ export const QuizBuilderView: React.FC<QuizBuilderViewProps> = ({
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setQuiz(null);
+                  setLastCreatedLink(null);
+                  setScriptApproved(false);
+                }}
+                className="inline-flex h-9 items-center rounded-lg px-2.5 text-xs font-medium text-[#5A6570] transition-colors hover:text-[#1C242B] whitespace-nowrap shrink-0"
+              >
+                Clear Draft
+              </button>
               <button
                 type="button"
                 onClick={() => void handleBuildQuiz()}
@@ -1216,12 +1302,19 @@ export const QuizBuilderView: React.FC<QuizBuilderViewProps> = ({
                                 onClick={() =>
                                   updateQuestion(q.id, (prev) => {
                                     const removed = prev.options[optIdx];
+                                    const nextOpts = prev.options.filter((_, i) => i !== optIdx);
+                                    const remainingCorrect = prev.correctAnswers.filter(
+                                      (a) => a !== removed
+                                    );
                                     return {
                                       ...prev,
-                                      options: prev.options.filter((_, i) => i !== optIdx),
-                                      correctAnswers: prev.correctAnswers.filter(
-                                        (a) => a !== removed
-                                      ),
+                                      options: nextOpts,
+                                      correctAnswers:
+                                        remainingCorrect.length > 0
+                                          ? remainingCorrect
+                                          : nextOpts.length > 0
+                                          ? [nextOpts[0]]
+                                          : [],
                                     };
                                   })
                                 }
@@ -1242,7 +1335,9 @@ export const QuizBuilderView: React.FC<QuizBuilderViewProps> = ({
                             ...prev,
                             options: [
                               ...prev.options,
-                              `Option ${String.fromCharCode(65 + prev.options.length)}`,
+                              prev.options.length < 26
+                                ? `Option ${String.fromCharCode(65 + prev.options.length)}`
+                                : `Option ${prev.options.length + 1}`,
                             ],
                           }))
                         }
@@ -1267,6 +1362,13 @@ export const QuizBuilderView: React.FC<QuizBuilderViewProps> = ({
                             ...prev,
                             correctAnswers: e.target.value
                               .split(',')
+                              .map((s) => s.replace(/^\s+/, '')),
+                          }))
+                        }
+                        onBlur={() =>
+                          updateQuestion(q.id, (prev) => ({
+                            ...prev,
+                            correctAnswers: prev.correctAnswers
                               .map((s) => s.trim())
                               .filter(Boolean),
                           }))

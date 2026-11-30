@@ -21,6 +21,7 @@ import {
   listTopLevelDriveFolders,
   undoDriveRun,
 } from '../lib/googleWorkspace';
+import { fetchApiJson } from '../lib/apiClient';
 import { generateDriveOrganizerAppsScript } from '../lib/appsScriptGenerator';
 import type {
   ConfirmActionConfig,
@@ -44,6 +45,7 @@ interface DriveOrganizerViewProps {
     code: string;
   }) => void;
   onRequestConfirm: (config: ConfirmActionConfig) => void;
+  onDraftBadgeChange?: (badge: string | null) => void;
   onToast: (
     type: 'success' | 'error' | 'info',
     title: string,
@@ -77,6 +79,7 @@ export const DriveOrganizerView: React.FC<DriveOrganizerViewProps> = ({
   onMarkRunReverted,
   onOpenScript,
   onRequestConfirm,
+  onDraftBadgeChange,
   onToast,
 }) => {
   const [activeTab, setActiveTab] = useState<'organize' | 'undo'>('organize');
@@ -103,6 +106,12 @@ export const DriveOrganizerView: React.FC<DriveOrganizerViewProps> = ({
   const [planError, setPlanError] = useState<string | null>(null);
   const [movePlan, setMovePlan] = useState<DriveMovePlanItem[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
+
+  useEffect(() => {
+    onDraftBadgeChange?.(
+      movePlan.length > 0 ? `${movePlan.length} files` : null
+    );
+  }, [movePlan.length, onDraftBadgeChange]);
 
   // Live execution progress
   const [progress, setProgress] = useState<{
@@ -227,23 +236,23 @@ export const DriveOrganizerView: React.FC<DriveOrganizerViewProps> = ({
     try {
       const useExisting =
         placementMode === 'match_existing' && selectedFolderId === 'root';
-      const res = await fetch('/api/drive/plan', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          files: movableFiles,
-          strategy,
-          rootFolderName: rootFolderName.trim() || 'Organized Teaching Archive',
-          customRules,
-          useExistingFolders: useExisting,
-          existingFolders: useExisting ? topLevelFolders.map((f) => f.name) : [],
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Could not generate folder organization plan.');
-      }
-      setMovePlan(data.moves as DriveMovePlanItem[]);
+      const data = await fetchApiJson<{ moves: DriveMovePlanItem[] }>(
+        '/api/drive/plan',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            files: movableFiles,
+            strategy,
+            rootFolderName: rootFolderName.trim() || 'Organized Teaching Archive',
+            customRules,
+            useExistingFolders: useExisting,
+            existingFolders: useExisting ? topLevelFolders.map((f) => f.name) : [],
+          }),
+        },
+        'Could not generate folder organization plan.'
+      );
+      setMovePlan(data.moves);
       onToast(
         'success',
         `Planned all ${data.moves.length} loose files`,

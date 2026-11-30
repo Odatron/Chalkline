@@ -12,33 +12,85 @@ import type {
   TeacherCourseSummary,
 } from '../types';
 
+import { fetchApiJson } from './apiClient';
+
+function isBrowserFetchFailure(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  const msg = err.message.toLowerCase();
+  return (
+    err.name === 'TypeError' ||
+    msg.includes('failed to fetch') ||
+    msg.includes('load failed') ||
+    msg.includes('networkerror') ||
+    msg.includes('network request failed')
+  );
+}
+
 async function googleFetchJson<T>(
   url: string,
   token: string,
   options: RequestInit = {}
 ): Promise<T> {
-  const res = await fetch(url, {
-    ...options,
-    headers: {
-      Authorization: `Bearer ${token}`,
-      ...(options.body ? { 'Content-Type': 'application/json' } : {}),
-      ...(options.headers || {}),
-    },
-  });
-
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    if (res.status === 401) {
-      throw new Error(
-        'Your Google session expired. Click "Sign in with Google" in the top bar to reconnect.'
-      );
+  const handleResponse = async (res: Response): Promise<T> => {
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      if (res.status === 401) {
+        throw new Error(
+          'Your Google session expired. Click "Sign in with Google" in the top bar to reconnect.'
+        );
+      }
+      const apiMsg =
+        (data as { error?: { message?: string } | string })?.error &&
+        typeof (data as { error?: { message?: string } | string }).error === 'string'
+          ? String((data as { error?: string }).error)
+          : (data as { error?: { message?: string } })?.error?.message ||
+            `Google API request failed (${res.status})`;
+      throw new Error(apiMsg);
     }
-    const apiMsg =
-      (data as { error?: { message?: string } })?.error?.message ||
-      `Google API request failed (${res.status})`;
-    throw new Error(apiMsg);
+    return data as T;
+  };
+
+  const customHeaders = (options.headers || {}) as Record<string, string>;
+  const explicitContentType =
+    customHeaders['Content-Type'] || customHeaders['content-type'];
+
+  try {
+    const res = await fetch(url, {
+      ...options,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        ...(options.body && !explicitContentType
+          ? { 'Content-Type': 'application/json' }
+          : {}),
+        ...customHeaders,
+      },
+    });
+    return await handleResponse(res);
+  } catch (err) {
+    // If browser CORS, iframe policy, or extension blocks direct googleapis.com fetch,
+    // transparently relay through our allowlisted same-origin endpoint using the Bearer token.
+    if (!isBrowserFetchFailure(err)) {
+      throw err;
+    }
+    const relayRes = await fetch('/api/google/fetch', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        url,
+        method: (options.method || 'GET').toUpperCase(),
+        body: options.body !== undefined ? options.body : undefined,
+        contentType: explicitContentType,
+      }),
+    }).catch(() => {
+      throw new Error(
+        'Could not connect to Google Workspace. Check your internet connection or click "Sign in with Google" to reconnect.'
+      );
+    });
+    return await handleResponse(relayRes);
   }
-  return data as T;
 }
 
 // ============================================================================
@@ -47,10 +99,16 @@ async function googleFetchJson<T>(
 
 export async function createGoogleQuiz(
   token: string,
-  quiz: QuizDraft
-): Promise<{ formId: string; editUrl: string; responderUri: string }> {
+  quiz: QuizDraft,
+  onProgress?: (label: string) => void
+): Promise<{
+  formId: string;
+  editUrl: string;
+  responderUri: string;
+}> {
   const title = quiz.title.trim() || 'Untitled Teacher Quiz';
 
+  onProgress?.('Creating Google Form...');
   const created = await googleFetchJson<{
     formId: string;
     responderUri?: string;
@@ -67,7 +125,7 @@ export async function createGoogleQuiz(
   const formId = created.formId;
   const safeFormId = encodeURIComponent(formId.trim());
 
-  const requests: Record<string, unknown>[] = [
+  const setupRequests: Record<string, unknown>[] = [
     {
       updateSettings: {
         settings: {
@@ -81,7 +139,7 @@ export async function createGoogleQuiz(
   ];
 
   if (quiz.description.trim()) {
-    requests.push({
+    setupRequests.push({
       updateFormInfo: {
         info: {
           description: quiz.description.trim(),
@@ -91,7 +149,19 @@ export async function createGoogleQuiz(
     });
   }
 
-  quiz.questions.forEach((q, idx) => {
+  await googleFetchJson(
+    `https://forms.googleapis.com/v1/forms/${safeFormId}:batchUpdate`,
+    token,
+    {
+      method: 'POST',
+      body: JSON.stringify({ requests: setupRequests }),
+    }
+  );
+
+  const buildQuestionRequest = (
+    q: QuizDraft['questions'][number],
+    idx: number
+  ): Record<string, unknown> => {
     const promptText = q.prompt.trim() || `Question ${idx + 1}`;
     const points = Math.max(0, Math.round(q.points || 0));
 
@@ -125,7 +195,7 @@ export async function createGoogleQuiz(
         grading.whenWrong = { text: q.feedbackIncorrect.trim() };
       }
 
-      requests.push({
+      return {
         createItem: {
           item: {
             title: promptText,
@@ -143,50 +213,63 @@ export async function createGoogleQuiz(
           },
           location: { index: idx },
         },
-      });
-    } else {
-      const isParagraph = q.type === 'paragraph';
-      const grading: Record<string, unknown> = {
-        pointValue: points,
       };
-      const cleanAnswers = q.correctAnswers.map((a) => a.trim()).filter(Boolean);
-      if (!isParagraph && cleanAnswers.length > 0) {
-        grading.correctAnswers = {
-          answers: cleanAnswers.map((value) => ({ value })),
-        };
-      }
-      if (q.feedbackCorrect.trim()) {
-        grading.generalFeedback = { text: q.feedbackCorrect.trim() };
-      }
+    }
 
-      requests.push({
-        createItem: {
-          item: {
-            title: promptText,
-            questionItem: {
-              question: {
-                required: Boolean(q.required),
-                grading,
-                textQuestion: {
-                  paragraph: isParagraph,
-                },
+    const isParagraph = q.type === 'paragraph';
+    const grading: Record<string, unknown> = {
+      pointValue: points,
+    };
+    const cleanAnswers = q.correctAnswers.map((a) => a.trim()).filter(Boolean);
+    if (!isParagraph && cleanAnswers.length > 0) {
+      grading.correctAnswers = {
+        answers: cleanAnswers.map((value) => ({ value })),
+      };
+    }
+    if (q.feedbackCorrect.trim()) {
+      grading.generalFeedback = { text: q.feedbackCorrect.trim() };
+    }
+
+    return {
+      createItem: {
+        item: {
+          title: promptText,
+          questionItem: {
+            question: {
+              required: Boolean(q.required),
+              grading,
+              textQuestion: {
+                paragraph: isParagraph,
               },
             },
           },
-          location: { index: idx },
         },
-      });
-    }
-  });
+        location: { index: idx },
+      },
+    };
+  };
 
-  await googleFetchJson(
-    `https://forms.googleapis.com/v1/forms/${safeFormId}:batchUpdate`,
-    token,
-    {
-      method: 'POST',
-      body: JSON.stringify({ requests }),
-    }
-  );
+  // Chunk Forms batchUpdate calls (25 questions per batch) so up to 100 questions sync reliably
+  const CHUNK_SIZE = 25;
+  for (let start = 0; start < quiz.questions.length; start += CHUNK_SIZE) {
+    const end = Math.min(quiz.questions.length, start + CHUNK_SIZE);
+    onProgress?.(
+      `Adding questions ${start + 1}–${end} of ${quiz.questions.length} to Google Forms...`
+    );
+
+    const chunkRequests = quiz.questions
+      .slice(start, end)
+      .map((q, localIdx) => buildQuestionRequest(q, start + localIdx));
+
+    await googleFetchJson(
+      `https://forms.googleapis.com/v1/forms/${safeFormId}:batchUpdate`,
+      token,
+      {
+        method: 'POST',
+        body: JSON.stringify({ requests: chunkRequests }),
+      }
+    );
+  }
 
   return {
     formId,
@@ -197,11 +280,18 @@ export async function createGoogleQuiz(
 }
 
 // ============================================================================
-// GOOGLE DRIVE MULTI-FORMAT FILE PICKER & READER (FOR QUIZ & SLIDES BUILDERS)
-// Supports Google Docs, Google Slides, PDFs, Word (.docx), TXT, MD, CSV, images
+// GOOGLE DRIVE UNIVERSAL FILE PICKER & READER (QUIZ, SLIDES & CLASSROOM)
+// Supports Google Docs, Slides, Sheets, Drawings, PDFs, Office files, images,
+// audio/video, and plain text files straight from Google Drive.
 // ============================================================================
 
-export type DriveSourceFilter = 'all' | 'docs' | 'pdf_docx' | 'slides';
+export type DriveSourceFilter =
+  | 'all'
+  | 'docs'
+  | 'pdf_office'
+  | 'slides'
+  | 'sheets'
+  | 'media';
 
 export async function listDriveSourceFiles(
   token: string,
@@ -211,10 +301,12 @@ export async function listDriveSourceFiles(
   const escaped = searchQuery.trim().replace(/'/g, "\\'");
 
   const mimeFilterMap: Record<DriveSourceFilter, string> = {
-    all: `(mimeType = 'application/vnd.google-apps.document' or mimeType = 'application/vnd.google-apps.presentation' or mimeType = 'application/pdf' or mimeType = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' or mimeType = 'text/plain' or mimeType = 'text/markdown' or mimeType = 'text/csv' or mimeType = 'application/rtf' or mimeType = 'image/png' or mimeType = 'image/jpeg')`,
+    all: `mimeType != 'application/vnd.google-apps.folder' and mimeType != 'application/vnd.google-apps.shortcut' and mimeType != 'application/vnd.google-apps.form' and mimeType != 'application/vnd.google-apps.site' and mimeType != 'application/vnd.google-apps.map' and mimeType != 'application/vnd.google-apps.script'`,
     docs: `mimeType = 'application/vnd.google-apps.document'`,
-    pdf_docx: `(mimeType = 'application/pdf' or mimeType = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' or mimeType = 'text/plain')`,
-    slides: `mimeType = 'application/vnd.google-apps.presentation'`,
+    pdf_office: `(mimeType = 'application/pdf' or mimeType = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' or mimeType = 'application/vnd.openxmlformats-officedocument.presentationml.presentation' or mimeType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' or mimeType = 'application/msword' or mimeType = 'text/plain' or mimeType = 'text/markdown' or mimeType = 'application/rtf')`,
+    slides: `(mimeType = 'application/vnd.google-apps.presentation' or mimeType = 'application/vnd.openxmlformats-officedocument.presentationml.presentation')`,
+    sheets: `(mimeType = 'application/vnd.google-apps.spreadsheet' or mimeType = 'text/csv' or mimeType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')`,
+    media: `(mimeType contains 'image/' or mimeType contains 'audio/' or mimeType contains 'video/' or mimeType = 'application/vnd.google-apps.drawing')`,
   };
 
   const qParts = ['trashed = false', mimeFilterMap[filter]];
@@ -226,7 +318,9 @@ export async function listDriveSourceFiles(
     q: qParts.join(' and '),
     fields: 'files(id,name,mimeType,modifiedTime,webViewLink)',
     orderBy: 'modifiedTime desc',
-    pageSize: '40',
+    pageSize: '60',
+    supportsAllDrives: 'true',
+    includeItemsFromAllDrives: 'true',
   });
 
   const data = await googleFetchJson<{ files?: DriveSourceFile[] }>(
@@ -237,140 +331,41 @@ export async function listDriveSourceFiles(
   return data.files || [];
 }
 
-interface DocStructuralElement {
-  paragraph?: {
-    elements?: Array<{ textRun?: { content?: string } }>;
-  };
-  table?: {
-    tableRows?: Array<{
-      tableCells?: Array<{ content?: DocStructuralElement[] }>;
-    }>;
-  };
-}
-
-function extractElementsText(elements?: DocStructuralElement[]): string {
-  if (!elements) return '';
-  let out = '';
-  for (const el of elements) {
-    if (el.paragraph?.elements) {
-      for (const pe of el.paragraph.elements) {
-        if (pe.textRun?.content) {
-          out += pe.textRun.content;
-        }
-      }
-    } else if (el.table?.tableRows) {
-      for (const row of el.table.tableRows) {
-        const cellTexts = (row.tableCells || []).map((cell) =>
-          extractElementsText(cell.content).trim()
-        );
-        out += `${cellTexts.join(' | ')}\n`;
-      }
-    }
-  }
-  return out;
-}
-
 /**
- * Fetches readable text from ANY supported Google Drive file:
- * - Google Docs / Slides: uses Drive Export API (with Docs API fallback for Docs)
- * - PDFs, Word (.docx), TXT, MD, CSV, RTF, images: downloads via Drive media API
- *   and extracts cleanly through /api/documents/parse.
+ * Imports and interprets virtually any Google Drive file via our same-origin
+ * server endpoint (passing the OAuth token via Authorization Bearer header) to
+ * avoid browser CORS / redirect "Failed to fetch" errors on Drive media & exports.
  */
 export async function importDriveFileContent(
   token: string,
   file: DriveSourceFile
-): Promise<{ title: string; text: string }> {
-  const safeId = encodeURIComponent(file.id.trim());
-
-  // 1. Google Docs & Google Slides -> Drive plain-text export (most reliable!)
-  if (
-    file.mimeType === 'application/vnd.google-apps.document' ||
-    file.mimeType === 'application/vnd.google-apps.presentation'
-  ) {
-    const exportRes = await fetch(
-      `https://www.googleapis.com/drive/v3/files/${safeId}/export?mimeType=text%2Fplain`,
-      {
-        headers: { Authorization: `Bearer ${token}` },
-      }
-    );
-
-    if (exportRes.ok) {
-      const text = (await exportRes.text()).trim();
-      if (text) {
-        return { title: file.name, text };
-      }
-    } else if (exportRes.status === 401) {
-      throw new Error(
-        'Your Google session expired. Click "Sign in with Google" in the top bar to reconnect.'
-      );
-    }
-
-    // Fallback to Google Docs API if Drive export failed for a Google Doc
-    if (file.mimeType === 'application/vnd.google-apps.document') {
-      const doc = await googleFetchJson<{
-        title?: string;
-        body?: { content?: DocStructuralElement[] };
-      }>(`https://docs.googleapis.com/v1/documents/${safeId}`, token);
-      return {
-        title: doc.title || file.name,
-        text: extractElementsText(doc.body?.content).trim(),
-      };
-    }
-
-    throw new Error(`Could not export text from "${file.name}" (${exportRes.status}).`);
-  }
-
-  // 2. Binary / uploaded files in Drive (PDF, DOCX, TXT, CSV, RTF, Images)
-  const mediaRes = await fetch(
-    `https://www.googleapis.com/drive/v3/files/${safeId}?alt=media`,
+): Promise<{
+  title: string;
+  text: string;
+  summary?: string;
+  detectedQuestionsCount?: number;
+}> {
+  return fetchApiJson<{
+    title: string;
+    text: string;
+    summary?: string;
+    detectedQuestionsCount?: number;
+  }>(
+    '/api/drive/import',
     {
-      headers: { Authorization: `Bearer ${token}` },
-    }
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        fileId: file.id,
+        fileName: file.name,
+        mimeType: file.mimeType,
+      }),
+    },
+    `Failed to read "${file.name}" from Google Drive.`
   );
-
-  if (!mediaRes.ok) {
-    if (mediaRes.status === 401) {
-      throw new Error(
-        'Your Google session expired. Click "Sign in with Google" in the top bar to reconnect.'
-      );
-    }
-    throw new Error(`Failed to download "${file.name}" from Drive (${mediaRes.status}).`);
-  }
-
-  const blob = await mediaRes.blob();
-
-  // Plain text files can be read directly in the browser without an extra roundtrip
-  if (
-    file.mimeType.startsWith('text/') &&
-    !file.name.toLowerCase().endsWith('.rtf')
-  ) {
-    const text = (await blob.text()).trim();
-    return { title: file.name, text };
-  }
-
-  // Send PDFs, DOCX, RTF, and images through Chalkline's multi-format server parser
-  const formData = new FormData();
-  const uploadFile = new File([blob], file.name, {
-    type: file.mimeType || blob.type || 'application/octet-stream',
-  });
-  formData.append('file', uploadFile);
-
-  const parseRes = await fetch('/api/documents/parse', {
-    method: 'POST',
-    body: formData,
-  });
-  const parsed = await parseRes.json().catch(() => ({}));
-  if (!parseRes.ok) {
-    throw new Error(
-      (parsed as { error?: string }).error ||
-        `Could not extract text from "${file.name}".`
-    );
-  }
-
-  return {
-    title: file.name,
-    text: String((parsed as { extractedText?: string }).extractedText || '').trim(),
-  };
 }
 
 // ============================================================================
@@ -898,6 +893,8 @@ export async function listFilesInFolder(
         'nextPageToken,files(id,name,mimeType,parents,modifiedTime,webViewLink,capabilities(canMoveItemWithinDrive))',
       orderBy: 'modifiedTime desc',
       pageSize: '100',
+      supportsAllDrives: 'true',
+      includeItemsFromAllDrives: 'true',
     });
     if (pageToken) params.set('pageToken', pageToken);
 

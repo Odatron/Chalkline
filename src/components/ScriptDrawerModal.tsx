@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Check, Copy, Download, BookmarkPlus, X, ExternalLink } from 'lucide-react';
 
 interface ScriptDrawerModalProps {
@@ -22,6 +22,20 @@ export const ScriptDrawerModal: React.FC<ScriptDrawerModalProps> = ({
 }) => {
   const [copied, setCopied] = useState(false);
   const [saved, setSaved] = useState(false);
+
+  useEffect(() => {
+    setCopied(false);
+    setSaved(false);
+  }, [code, isOpen]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -86,6 +100,9 @@ export const ScriptDrawerModal: React.FC<ScriptDrawerModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="script-drawer-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
       <div className="flex h-full w-full max-w-3xl flex-col border-l border-[#E4DDD0] bg-[#FAF8F4] shadow-2xl">
         <div className="flex items-start justify-between gap-4 border-b border-[#E4DDD0] bg-white px-6 py-5">

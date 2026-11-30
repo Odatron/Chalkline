@@ -15,7 +15,9 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { FileDropzone } from './FileDropzone';
+import { DriveFilePicker } from './DriveFilePicker';
 import { StudioStepBar } from './StudioStepBar';
+import { fetchApiJson } from '../lib/apiClient';
 import { generateClassroomAppsScript } from '../lib/appsScriptGenerator';
 import {
   createGoogleClassroom,
@@ -35,6 +37,7 @@ interface ClassroomBuilderViewProps {
   onRequestSignIn: () => void;
   incomingDoc: ParsedDocument | null;
   onConsumeIncomingDoc: () => void;
+  onDocumentLoaded?: (doc: ParsedDocument) => void;
   createdQuizzes: CreatedQuizLink[];
   pendingQuizLink: CreatedQuizLink | null;
   onConsumePendingQuizLink: () => void;
@@ -47,6 +50,7 @@ interface ClassroomBuilderViewProps {
     code: string;
   }) => void;
   onRequestConfirm: (config: ConfirmActionConfig) => void;
+  onDraftBadgeChange?: (badge: string | null) => void;
   onToast: (
     type: 'success' | 'error' | 'info',
     title: string,
@@ -55,6 +59,8 @@ interface ClassroomBuilderViewProps {
     linkLabel?: string
   ) => void;
 }
+
+const CLASSROOM_DRAFT_STORAGE_KEY = 'chalkline_draft_classroom_v1';
 
 const DEFAULT_BLUEPRINT: ClassroomBlueprint = {
   name: 'Biology Foundations',
@@ -96,6 +102,7 @@ export const ClassroomBuilderView: React.FC<ClassroomBuilderViewProps> = ({
   onRequestSignIn,
   incomingDoc,
   onConsumeIncomingDoc,
+  onDocumentLoaded,
   createdQuizzes,
   pendingQuizLink,
   onConsumePendingQuizLink,
@@ -103,15 +110,51 @@ export const ClassroomBuilderView: React.FC<ClassroomBuilderViewProps> = ({
   onConsumePendingSlidesLink,
   onOpenScript,
   onRequestConfirm,
+  onDraftBadgeChange,
   onToast,
 }) => {
-  const [blueprint, setBlueprint] = useState<ClassroomBlueprint>(DEFAULT_BLUEPRINT);
+  const [sourceTab, setSourceTab] = useState<'upload' | 'gdrive' | 'paste'>('upload');
+  const [blueprint, setBlueprint] = useState<ClassroomBlueprint>(() => {
+    try {
+      const saved = sessionStorage.getItem(CLASSROOM_DRAFT_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved) as { blueprint?: ClassroomBlueprint };
+        if (parsed.blueprint) return parsed.blueprint;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return DEFAULT_BLUEPRINT;
+  });
   const [syllabusText, setSyllabusText] = useState('');
   const [syllabusName, setSyllabusName] = useState('');
   const [isDrafting, setIsDrafting] = useState(false);
   const [draftError, setDraftError] = useState<string | null>(null);
-  const [hasDrafted, setHasDrafted] = useState(false);
+  const [hasDrafted, setHasDrafted] = useState(() => {
+    try {
+      const saved = sessionStorage.getItem(CLASSROOM_DRAFT_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved) as { hasDrafted?: boolean };
+        return Boolean(parsed.hasDrafted);
+      }
+    } catch {
+      // ignore
+    }
+    return false;
+  });
   const [scriptApproved, setScriptApproved] = useState(false);
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(
+        CLASSROOM_DRAFT_STORAGE_KEY,
+        JSON.stringify({ blueprint, hasDrafted })
+      );
+    } catch {
+      // ignore storage quota errors
+    }
+    onDraftBadgeChange?.(hasDrafted ? `${blueprint.topics.length} units` : null);
+  }, [blueprint, hasDrafted, onDraftBadgeChange]);
 
   const [buildStep, setBuildStep] = useState<string | null>(null);
   const [createdCourseResult, setCreatedCourseResult] = useState<{
@@ -152,26 +195,26 @@ export const ClassroomBuilderView: React.FC<ClassroomBuilderViewProps> = ({
 
     setIsDrafting(true);
     try {
-      const res = await fetch('/api/classroom/draft', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          sourceText: text,
-          sourceName: fileName || 'Course Syllabus',
-          termLabel: blueprint.section,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Could not draft Classroom blueprint.');
-      }
-      setBlueprint(data as ClassroomBlueprint);
+      const data = await fetchApiJson<ClassroomBlueprint>(
+        '/api/classroom/draft',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            sourceText: text,
+            sourceName: fileName || 'Course Syllabus',
+            termLabel: blueprint.section,
+          }),
+        },
+        'Could not draft Classroom blueprint.'
+      );
+      setBlueprint(data);
       setHasDrafted(true);
       setScriptApproved(false);
       onToast(
         'success',
         'Classroom outline ready for review',
-        `${(data as ClassroomBlueprint).topics.length} topics extracted from ${fileName || 'your notes'}. Review and approve to build.`
+        `${data.topics.length} topics extracted from ${fileName || 'your notes'}. Review and approve to build.`
       );
     } catch (err) {
       setDraftError(err instanceof Error ? err.message : 'Unable to parse syllabus.');
@@ -184,6 +227,7 @@ export const ClassroomBuilderView: React.FC<ClassroomBuilderViewProps> = ({
     if (incomingDoc) {
       setSyllabusName(incomingDoc.fileName);
       setSyllabusText(incomingDoc.extractedText);
+      setSourceTab('paste');
       onConsumeIncomingDoc();
       void draftFromSyllabusText(incomingDoc.extractedText, incomingDoc.fileName);
     }
@@ -501,56 +545,135 @@ export const ClassroomBuilderView: React.FC<ClassroomBuilderViewProps> = ({
       {/* Syllabus Auto-Import */}
       <section className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         <div className="rounded-xl border border-[#E4DDD0] bg-white p-6 lg:col-span-5">
-          <h2 className="font-editorial text-lg font-semibold text-[#1C242B]">
-            Auto-Draft From Syllabus
-          </h2>
-          <p className="mt-1 text-xs text-[#5A6570]">
-            Drop a course syllabus, pacing guide, or unit calendar to automatically populate
-            course details, topics, and readings below.
-          </p>
-
-          <div className="mt-4">
-            <FileDropzone
-              compact
-              title="Drop a syllabus or pacing guide"
-              subtitle="PDF, DOCX, TXT, Markdown, or scan"
-              onDocumentParsed={(doc) => {
-                setSyllabusName(doc.fileName);
-                setSyllabusText(doc.extractedText);
-                void draftFromSyllabusText(doc.extractedText, doc.fileName);
-              }}
-            />
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E4DDD0] pb-4">
+            <h2 className="font-editorial text-lg font-semibold text-[#1C242B]">
+              Auto-Draft From Syllabus
+            </h2>
           </div>
 
-          <div className="mt-4 space-y-2">
-            <textarea
-              rows={3}
-              value={syllabusText}
-              onChange={(e) => setSyllabusText(e.target.value)}
-              placeholder="Or paste unit topics and schedule notes here..."
-              className="w-full rounded-lg border border-[#D7CFC1] bg-[#FAF8F4] p-3 text-xs text-[#1C242B] placeholder:text-[#8A949E] focus:border-[#2D6A54] focus:bg-white focus:outline-none"
-            />
-            {draftError && (
-              <div className="flex items-start gap-2 text-xs text-[#992626]">
-                <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                <span>{draftError}</span>
-              </div>
-            )}
+          <p className="mt-3 text-xs text-[#5A6570]">
+            Upload a file, grab a syllabus or pacing guide from Google Drive, or paste unit
+            notes to populate topics and materials automatically.
+          </p>
+
+          <div className="mt-4 flex items-center gap-1 rounded-lg bg-[#F2EDE4] p-1">
             <button
               type="button"
-              onClick={() => void draftFromSyllabusText(syllabusText, syllabusName)}
-              disabled={isDrafting || syllabusText.trim().length < 20}
-              className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-lg border border-[#D7CFC1] bg-[#FAF8F4] px-3 text-xs font-semibold text-[#1C242B] hover:border-[#2D6A54] hover:bg-white disabled:opacity-50"
+              onClick={() => setSourceTab('upload')}
+              className={`flex-1 rounded-md px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                sourceTab === 'upload'
+                  ? 'bg-white text-[#1C242B] shadow-xs'
+                  : 'text-[#5A6570] hover:text-[#1C242B]'
+              }`}
             >
-              {isDrafting ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Sparkles className="h-3.5 w-3.5 text-[#2D6A54]" />
-              )}
-              <span>
-                {isDrafting ? 'Extracting Course Structure...' : 'Generate Topics From Notes'}
-              </span>
+              Upload File
             </button>
+            <button
+              type="button"
+              onClick={() => setSourceTab('gdrive')}
+              className={`flex-1 rounded-md px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                sourceTab === 'gdrive'
+                  ? 'bg-white text-[#1C242B] shadow-xs'
+                  : 'text-[#5A6570] hover:text-[#1C242B]'
+              }`}
+            >
+              Google Drive
+            </button>
+            <button
+              type="button"
+              onClick={() => setSourceTab('paste')}
+              className={`flex-1 rounded-md px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                sourceTab === 'paste'
+                  ? 'bg-white text-[#1C242B] shadow-xs'
+                  : 'text-[#5A6570] hover:text-[#1C242B]'
+              }`}
+            >
+              Paste Notes
+            </button>
+          </div>
+
+          <div className="mt-4">
+            {sourceTab === 'upload' && (
+              <FileDropzone
+                compact
+                title="Drop any syllabus, pacing guide, or photo"
+                subtitle="PDF, Word, Slides, Excel, images, or notes up to 25 MB"
+                onDocumentParsed={(doc) => {
+                  setSyllabusName(doc.fileName);
+                  setSyllabusText(doc.extractedText);
+                  setSourceTab('paste');
+                  onDocumentLoaded?.(doc);
+                  void draftFromSyllabusText(doc.extractedText, doc.fileName);
+                }}
+              />
+            )}
+
+            {sourceTab === 'gdrive' && (
+              <DriveFilePicker
+                accessToken={accessToken}
+                onRequestSignIn={onRequestSignIn}
+                actionLabel="Grab & Draft"
+                onFileImported={({ title, text, summary, detectedQuestionsCount }) => {
+                  setSyllabusName(title);
+                  setSyllabusText(text);
+                  setSourceTab('paste');
+                  onDocumentLoaded?.({
+                    fileName: title,
+                    fileType: 'Google Drive',
+                    extractedText: text,
+                    charCount: text.length,
+                    wordCount: text.split(/\s+/).filter(Boolean).length,
+                    summary: summary || `Imported "${title}" from Google Drive.`,
+                    detectedQuestionsCount: detectedQuestionsCount ?? 0,
+                    suggestedWorkflow: 'classroom',
+                  });
+                  onToast(
+                    'info',
+                    `Grabbed "${title}" from Drive`,
+                    'Extracting course topics and materials for your review...'
+                  );
+                  void draftFromSyllabusText(text, title);
+                }}
+              />
+            )}
+
+            {sourceTab === 'paste' && (
+              <div className="space-y-2.5">
+                {syllabusName && (
+                  <p className="truncate text-xs font-semibold text-[#1C242B]">
+                    Loaded: {syllabusName}
+                  </p>
+                )}
+                <textarea
+                  rows={6}
+                  value={syllabusText}
+                  onChange={(e) => setSyllabusText(e.target.value)}
+                  placeholder="Paste unit topics, syllabus text, or schedule notes here..."
+                  className="w-full rounded-lg border border-[#D7CFC1] bg-[#FAF8F4] p-3 text-xs leading-relaxed text-[#1C242B] placeholder:text-[#8A949E] focus:border-[#2D6A54] focus:bg-white focus:outline-none"
+                />
+                {draftError && (
+                  <div className="flex items-start gap-2 text-xs text-[#992626]">
+                    <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    <span>{draftError}</span>
+                  </div>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void draftFromSyllabusText(syllabusText, syllabusName)}
+                  disabled={isDrafting || syllabusText.trim().length < 20}
+                  className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-lg border border-[#D7CFC1] bg-[#FAF8F4] px-3 text-xs font-semibold text-[#1C242B] hover:border-[#2D6A54] hover:bg-white disabled:opacity-50"
+                >
+                  {isDrafting ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Sparkles className="h-3.5 w-3.5 text-[#2D6A54]" />
+                  )}
+                  <span>
+                    {isDrafting ? 'Extracting Course Structure...' : 'Generate Topics From Notes'}
+                  </span>
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="mt-5 flex items-start gap-2.5 border-t border-[#E4DDD0] pt-4 text-xs text-[#5A6570]">

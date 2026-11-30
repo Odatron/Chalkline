@@ -46,7 +46,14 @@ export const ScriptLibraryView: React.FC<ScriptLibraryViewProps> = ({
       setCopiedId(script.id);
       setTimeout(() => setCopiedId(null), 2000);
     } catch {
-      // ignore clipboard fallback
+      const el = document.createElement('textarea');
+      el.value = script.code;
+      document.body.appendChild(el);
+      el.select();
+      document.execCommand('copy');
+      document.body.removeChild(el);
+      setCopiedId(script.id);
+      setTimeout(() => setCopiedId(null), 2000);
     }
   };
 
@@ -180,34 +187,40 @@ export const ScriptLibraryView: React.FC<ScriptLibraryViewProps> = ({
             </div>
 
             <div className="divide-y divide-[#E4DDD0] rounded-xl border border-[#E4DDD0] bg-white">
-              {filtered.map((script) => {
-                const isSelected = activeScript?.id === script.id;
-                return (
-                  <button
-                    key={script.id}
-                    type="button"
-                    onClick={() => setSelectedId(script.id)}
-                    className={`block w-full px-4 py-3.5 text-left transition-colors ${
-                      isSelected ? 'bg-[#EBF3EF]' : 'hover:bg-[#FAF8F4]'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-medium capitalize text-[#2D6A54]">
-                        {script.category}
-                      </span>
-                      <span className="font-mono text-[11px] text-[#5A6570] tabular-nums">
-                        {new Date(script.createdAt).toLocaleDateString()}
-                      </span>
-                    </div>
-                    <p className="mt-1 truncate text-sm font-semibold text-[#1C242B]">
-                      {script.title}
-                    </p>
-                    <p className="mt-0.5 line-clamp-2 text-xs text-[#5A6570]">
-                      {script.summary}
-                    </p>
-                  </button>
-                );
-              })}
+              {filtered.length === 0 ? (
+                <p className="px-4 py-8 text-center text-xs text-[#5A6570]">
+                  No saved scripts match your current filter or search.
+                </p>
+              ) : (
+                filtered.map((script) => {
+                  const isSelected = activeScript?.id === script.id;
+                  return (
+                    <button
+                      key={script.id}
+                      type="button"
+                      onClick={() => setSelectedId(script.id)}
+                      className={`block w-full px-4 py-3.5 text-left transition-colors ${
+                        isSelected ? 'bg-[#EBF3EF]' : 'hover:bg-[#FAF8F4]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-medium capitalize text-[#2D6A54]">
+                          {script.category}
+                        </span>
+                        <span className="font-mono text-[11px] text-[#5A6570] tabular-nums">
+                          {new Date(script.createdAt).toLocaleDateString()}
+                        </span>
+                      </div>
+                      <p className="mt-1 truncate text-sm font-semibold text-[#1C242B]">
+                        {script.title}
+                      </p>
+                      <p className="mt-0.5 line-clamp-2 text-xs text-[#5A6570]">
+                        {script.summary}
+                      </p>
+                    </button>
+                  );
+                })
+              )}
             </div>
           </div>
 

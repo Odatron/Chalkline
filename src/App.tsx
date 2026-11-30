@@ -77,10 +77,31 @@ export default function App() {
   const [incomingQuizDoc, setIncomingQuizDoc] = useState<ParsedDocument | null>(null);
   const [incomingSlidesDoc, setIncomingSlidesDoc] = useState<ParsedDocument | null>(null);
   const [incomingClassroomDoc, setIncomingClassroomDoc] = useState<ParsedDocument | null>(null);
+  const [draftBadges, setDraftBadges] = useState<
+    Partial<Record<'quiz' | 'slides' | 'drive' | 'classroom', string | null>>
+  >({});
   const [createdQuizzes, setCreatedQuizzes] = useState<CreatedQuizLink[]>([]);
   const [createdSlides, setCreatedSlides] = useState<CreatedSlidesLink[]>([]);
   const [pendingClassroomQuiz, setPendingClassroomQuiz] = useState<CreatedQuizLink | null>(null);
   const [pendingClassroomSlides, setPendingClassroomSlides] = useState<CreatedSlidesLink | null>(null);
+
+  const handleQuizBadge = useCallback(
+    (badge: string | null) => setDraftBadges((prev) => (prev.quiz === badge ? prev : { ...prev, quiz: badge })),
+    []
+  );
+  const handleSlidesBadge = useCallback(
+    (badge: string | null) => setDraftBadges((prev) => (prev.slides === badge ? prev : { ...prev, slides: badge })),
+    []
+  );
+  const handleDriveBadge = useCallback(
+    (badge: string | null) => setDraftBadges((prev) => (prev.drive === badge ? prev : { ...prev, drive: badge })),
+    []
+  );
+  const handleClassroomBadge = useCallback(
+    (badge: string | null) =>
+      setDraftBadges((prev) => (prev.classroom === badge ? prev : { ...prev, classroom: badge })),
+    []
+  );
 
   // Non-sensitive local workspace logs (Drive rollback manifest & saved .gs scripts)
   const [undoRuns, setUndoRuns] = useState<DriveUndoRun[]>(() =>
@@ -300,12 +321,31 @@ export default function App() {
                   />
                   <span>{item.label}</span>
                 </span>
+                {item.id === 'quiz' && draftBadges.quiz && (
+                  <span className="font-mono text-[11px] font-medium text-[#2D6A54] tabular-nums">
+                    {draftBadges.quiz}
+                  </span>
+                )}
+                {item.id === 'slides' && draftBadges.slides && (
+                  <span className="font-mono text-[11px] font-medium text-[#2D6A54] tabular-nums">
+                    {draftBadges.slides}
+                  </span>
+                )}
+                {item.id === 'classroom' && draftBadges.classroom && (
+                  <span className="font-mono text-[11px] font-medium text-[#2D6A54] tabular-nums">
+                    {draftBadges.classroom}
+                  </span>
+                )}
                 {item.id === 'drive' &&
-                  undoRuns.some((r) => r.status === 'applied') && (
+                  (draftBadges.drive ? (
+                    <span className="font-mono text-[11px] font-medium text-[#2D6A54] tabular-nums">
+                      {draftBadges.drive}
+                    </span>
+                  ) : undoRuns.some((r) => r.status === 'applied') ? (
                     <span className="font-mono text-[11px] text-[#2D6A54] tabular-nums">
                       {undoRuns.filter((r) => r.status === 'applied').length}
                     </span>
-                  )}
+                  ) : null)}
                 {item.id === 'scripts' && scripts.length > 0 && (
                   <span className="font-mono text-[11px] text-[#5A6570] tabular-nums">
                     {scripts.length}
@@ -474,8 +514,7 @@ export default function App() {
             <OverviewView
               isConnected={Boolean(accessToken)}
               onNavigate={setActiveSection}
-              onRouteDocument={handleRouteDocument}
-              lastUploadedDoc={lastUploadedDoc}
+              draftBadges={draftBadges}
               undoRuns={undoRuns}
               scripts={scripts}
               createdQuizzes={createdQuizzes}
@@ -483,12 +522,14 @@ export default function App() {
             />
           )}
 
-          {activeSection === 'quiz' && (
+          {/* Keep core studio views mounted so switching tools never loses generated previews or edits */}
+          <div className={activeSection === 'quiz' ? '' : 'hidden'}>
             <QuizBuilderView
               accessToken={accessToken}
               onRequestSignIn={() => void handleSignIn()}
               incomingDoc={incomingQuizDoc}
               onConsumeIncomingDoc={() => setIncomingQuizDoc(null)}
+              onDocumentLoaded={setLastUploadedDoc}
               onOpenScript={handleOpenScriptDrawer}
               onRequestConfirm={setConfirmConfig}
               onQuizCreated={(link) => setCreatedQuizzes((prev) => [link, ...prev])}
@@ -496,16 +537,18 @@ export default function App() {
                 setPendingClassroomQuiz(link);
                 setActiveSection('classroom');
               }}
+              onDraftBadgeChange={handleQuizBadge}
               onToast={pushToast}
             />
-          )}
+          </div>
 
-          {activeSection === 'slides' && (
+          <div className={activeSection === 'slides' ? '' : 'hidden'}>
             <SlidesBuilderView
               accessToken={accessToken}
               onRequestSignIn={() => void handleSignIn()}
               incomingDoc={incomingSlidesDoc}
               onConsumeIncomingDoc={() => setIncomingSlidesDoc(null)}
+              onDocumentLoaded={setLastUploadedDoc}
               onOpenScript={handleOpenScriptDrawer}
               onRequestConfirm={setConfirmConfig}
               onSlidesCreated={(link) => setCreatedSlides((prev) => [link, ...prev])}
@@ -513,11 +556,12 @@ export default function App() {
                 setPendingClassroomSlides(link);
                 setActiveSection('classroom');
               }}
+              onDraftBadgeChange={handleSlidesBadge}
               onToast={pushToast}
             />
-          )}
+          </div>
 
-          {activeSection === 'drive' && (
+          <div className={activeSection === 'drive' ? '' : 'hidden'}>
             <DriveOrganizerView
               accessToken={accessToken}
               onRequestSignIn={() => void handleSignIn()}
@@ -526,16 +570,18 @@ export default function App() {
               onMarkRunReverted={handleMarkRunReverted}
               onOpenScript={handleOpenScriptDrawer}
               onRequestConfirm={setConfirmConfig}
+              onDraftBadgeChange={handleDriveBadge}
               onToast={pushToast}
             />
-          )}
+          </div>
 
-          {activeSection === 'classroom' && (
+          <div className={activeSection === 'classroom' ? '' : 'hidden'}>
             <ClassroomBuilderView
               accessToken={accessToken}
               onRequestSignIn={() => void handleSignIn()}
               incomingDoc={incomingClassroomDoc}
               onConsumeIncomingDoc={() => setIncomingClassroomDoc(null)}
+              onDocumentLoaded={setLastUploadedDoc}
               createdQuizzes={createdQuizzes}
               pendingQuizLink={pendingClassroomQuiz}
               onConsumePendingQuizLink={() => setPendingClassroomQuiz(null)}
@@ -543,9 +589,10 @@ export default function App() {
               onConsumePendingSlidesLink={() => setPendingClassroomSlides(null)}
               onOpenScript={handleOpenScriptDrawer}
               onRequestConfirm={setConfirmConfig}
+              onDraftBadgeChange={handleClassroomBadge}
               onToast={pushToast}
             />
-          )}
+          </div>
 
           {activeSection === 'scripts' && (
             <ScriptLibraryView

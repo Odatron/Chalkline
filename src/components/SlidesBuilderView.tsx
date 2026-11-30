@@ -12,26 +12,19 @@ import {
   Loader2,
   CheckCircle2,
   ExternalLink,
-  FolderOpen,
-  FileText,
   AlertCircle,
   RefreshCw,
   GraduationCap,
 } from 'lucide-react';
 import { FileDropzone } from './FileDropzone';
+import { DriveFilePicker } from './DriveFilePicker';
 import { StudioStepBar } from './StudioStepBar';
+import { fetchApiJson } from '../lib/apiClient';
 import { generateSlidesAppsScript } from '../lib/appsScriptGenerator';
-import {
-  createGoogleSlidesDeck,
-  importDriveFileContent,
-  listDriveSourceFiles,
-  SLIDE_THEMES,
-  type DriveSourceFilter,
-} from '../lib/googleWorkspace';
+import { createGoogleSlidesDeck, SLIDE_THEMES } from '../lib/googleWorkspace';
 import type {
   ConfirmActionConfig,
   CreatedSlidesLink,
-  DriveSourceFile,
   ParsedDocument,
   SlideDeckDraft,
   SlideItem,
@@ -44,6 +37,7 @@ interface SlidesBuilderViewProps {
   onRequestSignIn: () => void;
   incomingDoc: ParsedDocument | null;
   onConsumeIncomingDoc: () => void;
+  onDocumentLoaded?: (doc: ParsedDocument) => void;
   onOpenScript: (payload: {
     title: string;
     category: 'slides';
@@ -53,6 +47,7 @@ interface SlidesBuilderViewProps {
   onRequestConfirm: (config: ConfirmActionConfig) => void;
   onSlidesCreated: (link: CreatedSlidesLink) => void;
   onSendSlidesToClassroom: (link: CreatedSlidesLink) => void;
+  onDraftBadgeChange?: (badge: string | null) => void;
   onToast: (
     type: 'success' | 'error' | 'info',
     title: string,
@@ -61,6 +56,8 @@ interface SlidesBuilderViewProps {
     linkLabel?: string
   ) => void;
 }
+
+const SLIDES_DRAFT_STORAGE_KEY = 'chalkline_draft_slides_v1';
 
 const LAYOUT_LABELS: Record<SlideLayout, string> = {
   title: 'Title Cover',
@@ -71,25 +68,17 @@ const LAYOUT_LABELS: Record<SlideLayout, string> = {
   summary: 'Summary & Exit Ticket',
 };
 
-function friendlyDriveType(mime: string): string {
-  const m = mime.toLowerCase();
-  if (m.includes('document')) return 'Google Doc';
-  if (m.includes('presentation')) return 'Google Slides';
-  if (m.includes('pdf')) return 'PDF';
-  if (m.includes('wordprocessingml')) return 'Word (.docx)';
-  if (m.startsWith('image/')) return 'Image';
-  return 'Text';
-}
-
 export const SlidesBuilderView: React.FC<SlidesBuilderViewProps> = ({
   accessToken,
   onRequestSignIn,
   incomingDoc,
   onConsumeIncomingDoc,
+  onDocumentLoaded,
   onOpenScript,
   onRequestConfirm,
   onSlidesCreated,
   onSendSlidesToClassroom,
+  onDraftBadgeChange,
   onToast,
 }) => {
   const [sourceTab, setSourceTab] = useState<'upload' | 'paste' | 'gdrive'>('upload');
@@ -105,21 +94,33 @@ export const SlidesBuilderView: React.FC<SlidesBuilderViewProps> = ({
   const [isDrafting, setIsDrafting] = useState(false);
   const [draftError, setDraftError] = useState<string | null>(null);
 
-  // Google Drive picker state
-  const [driveFiles, setDriveFiles] = useState<DriveSourceFile[]>([]);
-  const [driveSearch, setDriveSearch] = useState('');
-  const [driveFilter, setDriveFilter] = useState<DriveSourceFilter>('all');
-  const [isLoadingDrive, setIsLoadingDrive] = useState(false);
-  const [driveError, setDriveError] = useState<string | null>(null);
-  const [importingId, setImportingId] = useState<string | null>(null);
-
-  // Editable slide deck state
-  const [deck, setDeck] = useState<SlideDeckDraft | null>(null);
+  // Editable slide deck state (restored across reloads via sessionStorage)
+  const [deck, setDeck] = useState<SlideDeckDraft | null>(() => {
+    try {
+      const saved = sessionStorage.getItem(SLIDES_DRAFT_STORAGE_KEY);
+      return saved ? (JSON.parse(saved) as SlideDeckDraft) : null;
+    } catch {
+      return null;
+    }
+  });
   const [selectedSlideIdx, setSelectedSlideIdx] = useState(0);
   const [syncStep, setSyncStep] = useState<string | null>(null);
   const [createdLink, setCreatedLink] = useState<CreatedSlidesLink | null>(null);
   const [scriptApproved, setScriptApproved] = useState(false);
   const reviewSectionRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    try {
+      if (deck) {
+        sessionStorage.setItem(SLIDES_DRAFT_STORAGE_KEY, JSON.stringify(deck));
+      } else {
+        sessionStorage.removeItem(SLIDES_DRAFT_STORAGE_KEY);
+      }
+    } catch {
+      // ignore storage quota errors
+    }
+    onDraftBadgeChange?.(deck ? `${deck.slides.length} slides` : null);
+  }, [deck, onDraftBadgeChange]);
 
   const handleGenerateDeck = async (override?: { text?: string; name?: string }) => {
     const activeText = override?.text ?? sourceText;
@@ -134,30 +135,30 @@ export const SlidesBuilderView: React.FC<SlidesBuilderViewProps> = ({
     setIsDrafting(true);
     setScriptApproved(false);
     try {
-      const res = await fetch('/api/slides/draft', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          sourceText: activeText,
-          sourceName: activeName || 'Lesson Notes',
-          slideCount,
-          gradeLevel,
-          theme,
-          includeCheckForUnderstanding: includeCheck,
-          customInstructions,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Could not draft slide presentation.');
-      }
-      setDeck(data as SlideDeckDraft);
+      const data = await fetchApiJson<SlideDeckDraft>(
+        '/api/slides/draft',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            sourceText: activeText,
+            sourceName: activeName || 'Lesson Notes',
+            slideCount,
+            gradeLevel,
+            theme,
+            includeCheckForUnderstanding: includeCheck,
+            customInstructions,
+          }),
+        },
+        'Could not draft slide presentation.'
+      );
+      setDeck(data);
       setSelectedSlideIdx(0);
       setCreatedLink(null);
       onToast(
         'success',
         'Slide deck ready for review',
-        `${(data as SlideDeckDraft).slides.length} slides with speaker notes prepared. Review below and approve to build.`
+        `${data.slides.length} slides with speaker notes prepared. Review below and approve to build.`
       );
       setTimeout(() => {
         reviewSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -181,55 +182,6 @@ export const SlidesBuilderView: React.FC<SlidesBuilderViewProps> = ({
       });
     }
   }, [incomingDoc, onConsumeIncomingDoc]);
-
-  const loadDriveFiles = async (q = driveSearch, f = driveFilter) => {
-    if (!accessToken) return;
-    setIsLoadingDrive(true);
-    setDriveError(null);
-    try {
-      const files = await listDriveSourceFiles(accessToken, q, f);
-      setDriveFiles(files);
-    } catch (err) {
-      setDriveError(
-        err instanceof Error ? err.message : 'Unable to list files from Google Drive.'
-      );
-    } finally {
-      setIsLoadingDrive(false);
-    }
-  };
-
-  useEffect(() => {
-    if (sourceTab === 'gdrive' && accessToken) {
-      void loadDriveFiles(driveSearch, driveFilter);
-    }
-  }, [sourceTab, accessToken, driveFilter]);
-
-  const handleImportDriveFile = async (file: DriveSourceFile) => {
-    if (!accessToken) return;
-    setImportingId(file.id);
-    setDriveError(null);
-    try {
-      const result = await importDriveFileContent(accessToken, file);
-      if (!result.text) {
-        throw new Error(`No readable text found inside "${file.name}".`);
-      }
-      setSourceName(result.title);
-      setSourceText(result.text);
-      setSourceTab('paste');
-      onToast(
-        'info',
-        `Imported "${result.title}"`,
-        'Automatically drafting lesson slides for your review...'
-      );
-      void handleGenerateDeck({ text: result.text, name: result.title });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to read file from Drive.';
-      setDriveError(msg);
-      onToast('error', 'Could not import Drive file', msg);
-    } finally {
-      setImportingId(null);
-    }
-  };
 
   const handleCreateBlankDeck = () => {
     setDeck({
@@ -546,12 +498,13 @@ export const SlidesBuilderView: React.FC<SlidesBuilderViewProps> = ({
             {sourceTab === 'upload' && (
               <FileDropzone
                 compact
-                title="Drop a PDF, image, Word doc, or lesson notes to auto-draft"
-                subtitle="Supports PDF, images (PNG/JPG/WEBP), DOCX, TXT, Markdown, CSV, RTF, and HTML. Slides generate automatically."
+                title="Drop any file — PDF, photo, Word, PowerPoint, audio, or notes"
+                subtitle="AI interprets virtually any teaching file up to 25 MB and drafts slides with speaker notes automatically."
                 onDocumentParsed={(doc) => {
                   setSourceName(doc.fileName);
                   setSourceText(doc.extractedText);
                   setSourceTab('paste');
+                  onDocumentLoaded?.(doc);
                   onToast(
                     'info',
                     `Loaded ${doc.fileName}`,
@@ -592,124 +545,32 @@ export const SlidesBuilderView: React.FC<SlidesBuilderViewProps> = ({
             )}
 
             {sourceTab === 'gdrive' && (
-              <div className="space-y-3.5">
-                {!accessToken ? (
-                  <div className="rounded-lg border border-[#E4DDD0] bg-[#FAF8F4] p-6 text-center">
-                    <FolderOpen className="mx-auto h-6 w-6 text-[#2D6A54]" />
-                    <p className="mt-2 text-sm font-semibold text-[#1C242B]">
-                      Connect Google Drive to import lesson files
-                    </p>
-                    <p className="mt-1 text-xs text-[#5A6570]">
-                      Pull Google Docs, PDFs, Word files, or existing Slides straight from Drive.
-                    </p>
-                    <button
-                      type="button"
-                      onClick={onRequestSignIn}
-                      className="mt-4 inline-flex h-9 items-center rounded-lg bg-[#2D6A54] px-4 text-xs font-semibold text-white hover:bg-[#235342]"
-                    >
-                      Sign in with Google
-                    </button>
-                  </div>
-                ) : (
-                  <>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <input
-                        type="text"
-                        value={driveSearch}
-                        onChange={(e) => setDriveSearch(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') void loadDriveFiles(driveSearch, driveFilter);
-                        }}
-                        placeholder="Search Docs, PDFs, Word docs, or Slides..."
-                        className="h-9 min-w-[180px] flex-1 rounded-lg border border-[#D7CFC1] bg-[#FAF8F4] px-3 text-sm text-[#1C242B] focus:border-[#2D6A54] focus:bg-white focus:outline-none"
-                      />
-                      <select
-                        value={driveFilter}
-                        onChange={(e) => setDriveFilter(e.target.value as DriveSourceFilter)}
-                        className="h-9 rounded-lg border border-[#D7CFC1] bg-white px-2.5 text-xs font-semibold text-[#1C242B] focus:border-[#2D6A54] focus:outline-none"
-                      >
-                        <option value="all">All Formats</option>
-                        <option value="docs">Google Docs</option>
-                        <option value="pdf_docx">PDF &amp; Word</option>
-                        <option value="slides">Google Slides</option>
-                      </select>
-                      <button
-                        type="button"
-                        onClick={() => void loadDriveFiles(driveSearch, driveFilter)}
-                        disabled={isLoadingDrive}
-                        className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#D7CFC1] bg-white px-3 text-xs font-semibold text-[#1C242B] hover:bg-[#F2EDE4] whitespace-nowrap shrink-0"
-                      >
-                        <RefreshCw className={`h-3.5 w-3.5 ${isLoadingDrive ? 'animate-spin' : ''}`} />
-                        <span>Fetch</span>
-                      </button>
-                    </div>
-
-                    {driveError && (
-                      <div
-                        role="alert"
-                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#EBCBCB] bg-[#FDF5F5] px-3.5 py-2.5 text-xs text-[#992626]"
-                      >
-                        <span className="flex items-center gap-2">
-                          <AlertCircle className="h-4 w-4 shrink-0" />
-                          <span>{driveError}</span>
-                        </span>
-                        <button
-                          type="button"
-                          onClick={onRequestSignIn}
-                          className="font-semibold underline hover:text-[#7A1C1C]"
-                        >
-                          Reconnect Google
-                        </button>
-                      </div>
-                    )}
-
-                    {isLoadingDrive ? (
-                      <div className="space-y-2 py-2">
-                        {[1, 2, 3].map((n) => (
-                          <div key={n} className="h-11 animate-pulse rounded-lg bg-[#F2EDE4]" />
-                        ))}
-                      </div>
-                    ) : driveFiles.length === 0 ? (
-                      <p className="py-6 text-center text-xs text-[#5A6570]">
-                        No matching files found in Drive. Try clearing the search filter or
-                        dropping a file in the Upload tab.
-                      </p>
-                    ) : (
-                      <div className="max-h-56 divide-y divide-[#E4DDD0] overflow-y-auto rounded-lg border border-[#E4DDD0]">
-                        {driveFiles.map((file) => (
-                          <div
-                            key={file.id}
-                            className="flex items-center justify-between gap-3 px-3.5 py-2.5 hover:bg-[#FAF8F4]"
-                          >
-                            <div className="flex min-w-0 items-center gap-2.5">
-                              <FileText className="h-4 w-4 shrink-0 text-[#2D6A54]" />
-                              <div className="min-w-0">
-                                <p className="truncate text-sm font-medium text-[#1C242B]">
-                                  {file.name}
-                                </p>
-                                <p className="text-[11px] text-[#5A6570]">
-                                  {friendlyDriveType(file.mimeType)}
-                                  {file.modifiedTime
-                                    ? ` · Updated ${new Date(file.modifiedTime).toLocaleDateString()}`
-                                    : ''}
-                                </p>
-                              </div>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => void handleImportDriveFile(file)}
-                              disabled={importingId === file.id}
-                              className="h-8 rounded-md border border-[#D7CFC1] bg-white px-3 text-xs font-semibold text-[#2D6A54] hover:border-[#2D6A54] hover:bg-[#EBF3EF] disabled:opacity-50 whitespace-nowrap shrink-0"
-                            >
-                              {importingId === file.id ? 'Reading...' : 'Import'}
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </>
-                )}
-              </div>
+              <DriveFilePicker
+                accessToken={accessToken}
+                onRequestSignIn={onRequestSignIn}
+                actionLabel="Grab & Draft"
+                onFileImported={({ title, text, summary, detectedQuestionsCount }) => {
+                  setSourceName(title);
+                  setSourceText(text);
+                  setSourceTab('paste');
+                  onDocumentLoaded?.({
+                    fileName: title,
+                    fileType: 'Google Drive',
+                    extractedText: text,
+                    charCount: text.length,
+                    wordCount: text.split(/\s+/).filter(Boolean).length,
+                    summary: summary || `Imported "${title}" from Google Drive.`,
+                    detectedQuestionsCount: detectedQuestionsCount ?? 0,
+                    suggestedWorkflow: 'slides',
+                  });
+                  onToast(
+                    'info',
+                    `Grabbed "${title}" from Drive`,
+                    'Automatically drafting lesson slides for your review...'
+                  );
+                  void handleGenerateDeck({ text, name: title });
+                }}
+              />
             )}
           </div>
         </div>
@@ -887,6 +748,18 @@ export const SlidesBuilderView: React.FC<SlidesBuilderViewProps> = ({
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setDeck(null);
+                  setSelectedSlideIdx(0);
+                  setCreatedLink(null);
+                  setScriptApproved(false);
+                }}
+                className="inline-flex h-9 items-center rounded-lg px-2.5 text-xs font-medium text-[#5A6570] transition-colors hover:text-[#1C242B] whitespace-nowrap shrink-0"
+              >
+                Clear Draft
+              </button>
               <button
                 type="button"
                 onClick={() => void handleGenerateDeck()}

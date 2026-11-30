@@ -17,7 +17,7 @@ function jsStr(value: string): string {
 export function generateQuizAppsScript(quiz: QuizDraft): string {
   const lines: string[] = [
     '/**',
-    ` * Chalkline — Google Quiz Builder Script`,
+    ' * Chalkline — Google Quiz Builder Script',
     ` * Quiz Title: ${quiz.title || 'Untitled Quiz'}`,
     ` * Questions: ${quiz.questions.length} | Privacy: Collects zero student emails or personal data`,
     ' *',
@@ -57,6 +57,11 @@ export function generateQuizAppsScript(quiz: QuizDraft): string {
       const finalOptions =
         uniqueOptions.length >= 2 ? uniqueOptions : ['Option A', 'Option B'];
 
+      const trimmedCorrect = new Set(
+        q.correctAnswers.map((a) => a.trim()).filter(Boolean)
+      );
+      const hasAnyMatch = finalOptions.some((opt) => trimmedCorrect.has(opt));
+
       lines.push(`  const ${varName} = form.${addMethod}();`);
       lines.push(`  ${varName}.setTitle(${jsStr(prompt)})`);
       lines.push(`    .setRequired(${q.required ? 'true' : 'false'})`);
@@ -64,7 +69,7 @@ export function generateQuizAppsScript(quiz: QuizDraft): string {
       lines.push('    .setChoices([');
 
       finalOptions.forEach((opt, optIdx) => {
-        const isCorrect = q.correctAnswers.includes(opt);
+        const isCorrect = hasAnyMatch ? trimmedCorrect.has(opt) : optIdx === 0;
         const comma = optIdx < finalOptions.length - 1 ? ',' : '';
         lines.push(`      ${varName}.createChoice(${jsStr(opt)}, ${isCorrect ? 'true' : 'false'})${comma}`);
       });
@@ -212,17 +217,36 @@ function organizeDriveNonDestructively() {
     });
   });
 
-  PropertiesService.getUserProperties().setProperty(
-    'CHALKLINE_LAST_UNDO_LOG',
-    JSON.stringify(undoLog)
-  );
+  // Save undo log in 7KB chunks to safely stay under Google Apps Script's 9KB per-property limit
+  const props = PropertiesService.getUserProperties();
+  const prevCount = Number(props.getProperty('CHALKLINE_UNDO_COUNT') || '0');
+  for (let i = 0; i < prevCount; i++) {
+    props.deleteProperty('CHALKLINE_UNDO_' + i);
+  }
+  const serialized = JSON.stringify(undoLog);
+  const chunkSize = 7000;
+  const totalChunks = Math.ceil(serialized.length / chunkSize);
+  for (let i = 0; i < totalChunks; i++) {
+    props.setProperty('CHALKLINE_UNDO_' + i, serialized.slice(i * chunkSize, (i + 1) * chunkSize));
+  }
+  props.setProperty('CHALKLINE_UNDO_COUNT', String(totalChunks));
 
   Logger.log('Non-destructive organization complete! Moved ' + movedCount + ' file(s).');
   Logger.log('Run undoOrganization() anytime to move all files back to their original folders.');
 }
 
 function undoOrganization() {
-  const raw = PropertiesService.getUserProperties().getProperty('CHALKLINE_LAST_UNDO_LOG');
+  const props = PropertiesService.getUserProperties();
+  const totalChunks = Number(props.getProperty('CHALKLINE_UNDO_COUNT') || '0');
+  let raw = '';
+  if (totalChunks > 0) {
+    for (let i = 0; i < totalChunks; i++) {
+      raw += props.getProperty('CHALKLINE_UNDO_' + i) || '';
+    }
+  } else {
+    raw = props.getProperty('CHALKLINE_LAST_UNDO_LOG') || '';
+  }
+
   if (!raw) {
     Logger.log('No recorded organization run found to undo.');
     return;
@@ -427,7 +451,11 @@ function buildGoogleSlidesDeck() {
     }
 
     if (spec.speakerNotes) {
-      slide.getNotesPage().getSpeakerNotesShape().getText().setText(spec.speakerNotes);
+      try {
+        slide.getNotesPage().getSpeakerNotesShape().getText().setText(spec.speakerNotes);
+      } catch (e) {
+        Logger.log('Skipped speaker notes on slide ' + (idx + 1) + ': ' + e.message);
+      }
     }
   });
 

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ShieldCheck, X, Loader2 } from 'lucide-react';
 import type { ConfirmActionConfig } from '../types';
 
@@ -12,6 +12,15 @@ export const ConfirmActionModal: React.FC<ConfirmActionModalProps> = ({
   onClose,
 }) => {
   const [isExecuting, setIsExecuting] = useState(false);
+
+  useEffect(() => {
+    if (!config) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isExecuting) onClose();
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [config, isExecuting, onClose]);
 
   if (!config) return null;
 
@@ -33,6 +42,9 @@ export const ConfirmActionModal: React.FC<ConfirmActionModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="confirm-modal-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !isExecuting) onClose();
+      }}
     >
       <div className="w-full max-w-lg rounded-xl border border-[#E4DDD0] bg-white shadow-xl">
         <div className="flex items-start justify-between gap-4 border-b border-[#E4DDD0] px-6 py-5">
