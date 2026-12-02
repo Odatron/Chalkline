@@ -1,18 +1,14 @@
-export type ActiveSection =
-  | 'overview'
-  | 'quiz'
-  | 'slides'
-  | 'drive'
-  | 'classroom'
-  | 'scripts';
+export type ActiveSection = 'studio' | 'drive' | 'scripts';
+
+export type ContentFormat = 'quiz' | 'slides' | 'worksheet' | 'lesson';
+
+export type ScriptCategory = 'quiz' | 'slides' | 'worksheet' | 'lesson' | 'drive';
 
 export type QuestionType =
   | 'multiple_choice'
   | 'checkbox'
   | 'short_answer'
   | 'paragraph';
-
-export type QuizMode = 'extract' | 'generate';
 
 export interface QuizQuestion {
   id: string;
@@ -29,76 +25,77 @@ export interface QuizQuestion {
 export interface QuizDraft {
   title: string;
   description: string;
-  sourceName: string;
-  mode: QuizMode;
   shuffleQuestions: boolean;
   questions: QuizQuestion[];
 }
 
-export type SlideLayout =
-  | 'title'
-  | 'section'
-  | 'bullets'
-  | 'two_column'
-  | 'question'
-  | 'summary';
-
-export type SlideThemeId =
-  | 'parchment_sage'
-  | 'chalkboard_slate'
-  | 'academic_navy'
-  | 'warm_ivory';
-
 export interface SlideItem {
   id: string;
-  layout: SlideLayout;
-  heading: string;
-  subheading: string;
+  title: string;
   bullets: string[];
-  rightColumnTitle?: string;
-  rightColumnBullets?: string[];
   speakerNotes: string;
 }
 
 export interface SlideDeckDraft {
   title: string;
   subtitle: string;
-  sourceName: string;
-  theme: SlideThemeId;
   slides: SlideItem[];
 }
 
-export interface CreatedSlidesLink {
-  presentationId: string;
+export interface WorksheetItem {
+  id: string;
+  prompt: string;
+  answer: string;
+}
+
+export interface WorksheetSection {
+  id: string;
+  heading: string;
+  instructions: string;
+  items: WorksheetItem[];
+}
+
+export interface WorksheetDraft {
+  title: string;
+  courseLine: string;
+  directions: string;
+  wordBank: string[];
+  sections: WorksheetSection[];
+}
+
+export interface LessonPhase {
+  id: string;
+  name: string;
+  minutes: number;
+  teacherActions: string;
+  studentActions: string;
+}
+
+export interface LessonPlanDraft {
+  title: string;
+  courseUnit: string;
+  durationMinutes: number;
+  objectives: string[];
+  materials: string[];
+  phases: LessonPhase[];
+  assessment: string;
+  differentiation: string;
+}
+
+export interface CreatedQuizLink {
+  formId: string;
   title: string;
   editUrl: string;
-  slideCount: number;
+  responderUri: string;
   createdAt: string;
 }
 
-export interface ParsedDocument {
-  fileName: string;
-  fileType: string;
-  charCount: number;
-  wordCount: number;
-  extractedText: string;
-  suggestedWorkflow: 'quiz' | 'classroom' | 'slides';
-  detectedQuestionsCount: number;
-  summary: string;
-}
+export type DriveStrategy = 'file_type' | 'subject_keywords' | 'year_term' | 'custom_rules';
 
-export interface DriveSourceFile {
+export interface DriveKeywordRule {
   id: string;
-  name: string;
-  mimeType: string;
-  modifiedTime?: string;
-  webViewLink?: string;
-}
-
-export interface DriveFolderItem {
-  id: string;
-  name: string;
-  modifiedTime?: string;
+  keywords: string;
+  targetFolder: string;
 }
 
 export interface DriveFileItem {
@@ -109,14 +106,13 @@ export interface DriveFileItem {
   currentFolderName: string;
   modifiedTime?: string;
   webViewLink?: string;
-  canMove?: boolean;
+  canMove: boolean;
 }
 
-export type DriveStrategy =
-  | 'subject_unit'
-  | 'file_type'
-  | 'academic_term'
-  | 'custom';
+export interface DriveFolderItem {
+  id: string;
+  name: string;
+}
 
 export interface DriveMovePlanItem {
   fileId: string;
@@ -132,66 +128,27 @@ export interface DriveMovePlanItem {
 export interface DriveMoveRecord {
   fileId: string;
   fileName: string;
-  fromParentIds: string[];
-  fromFolderName: string;
-  toParentId: string;
-  toFolderPath: string;
+  previousParentIds: string[];
+  newParentId: string;
+  targetFolderPath: string;
 }
 
 export interface DriveUndoRun {
   runId: string;
-  createdAt: string;
+  timestamp: string;
   strategyLabel: string;
-  rootFolderName: string;
+  movedCount: number;
   status: 'applied' | 'reverted';
   revertedAt?: string;
   moves: DriveMoveRecord[];
 }
 
-export interface ClassroomMaterial {
-  id: string;
-  title: string;
-  description: string;
-  linkUrl: string;
-}
-
-export interface ClassroomTopic {
-  id: string;
-  name: string;
-  materials: ClassroomMaterial[];
-}
-
-export interface ClassroomBlueprint {
-  name: string;
-  section: string;
-  descriptionHeading: string;
-  description: string;
-  room: string;
-  topics: ClassroomTopic[];
-}
-
-export interface TeacherCourseSummary {
-  id: string;
-  name: string;
-  section?: string;
-  courseState?: string;
-  alternateLink?: string;
-}
-
 export interface GeneratedScript {
   id: string;
   title: string;
-  category: 'quiz' | 'slides' | 'drive' | 'classroom';
-  createdAt: string;
+  category: ScriptCategory;
   summary: string;
   code: string;
-}
-
-export interface CreatedQuizLink {
-  formId: string;
-  title: string;
-  editUrl: string;
-  responderUri: string;
   createdAt: string;
 }
 

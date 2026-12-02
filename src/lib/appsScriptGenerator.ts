@@ -1,473 +1,619 @@
 import type {
-  ClassroomBlueprint,
+  DriveKeywordRule,
   DriveMovePlanItem,
+  DriveStrategy,
+  LessonPlanDraft,
   QuizDraft,
   SlideDeckDraft,
+  WorksheetDraft,
 } from '../types';
-import { SLIDE_THEMES } from './googleWorkspace';
 
-function jsStr(value: string): string {
-  return JSON.stringify(value ?? '');
+function escapeJs(value: string): string {
+  return JSON.stringify(value ?? '')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+}
+
+function sanitizeCommentLine(value: string): string {
+  return (value ?? '')
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/\*\//g, '* /')
+    .trim();
+}
+
+function safeJsonScript(value: unknown): string {
+  return JSON.stringify(value, null, 2)
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029')
+    .replace(/<\/script/gi, '<\\/script');
 }
 
 /**
- * Generates a standalone, copy-ready Google Apps Script (.gs) that builds an
- * auto-graded Google Forms Quiz without collecting student emails or PII.
+ * Generates a self-contained Google Apps Script (.gs) that creates an auto-graded
+ * Google Form Quiz with zero student email collection and zero API keys required.
  */
 export function generateQuizAppsScript(quiz: QuizDraft): string {
+  const safeTitleComment = sanitizeCommentLine(quiz.title || 'Classroom Quiz');
   const lines: string[] = [
     '/**',
-    ' * Chalkline — Google Quiz Builder Script',
-    ` * Quiz Title: ${quiz.title || 'Untitled Quiz'}`,
-    ` * Questions: ${quiz.questions.length} | Privacy: Collects zero student emails or personal data`,
+    ` * Chalkline — Auto-Graded Google Forms Quiz Script`,
+    ` * Title: ${safeTitleComment}`,
+    ` * Privacy: Collects ZERO student emails and requests zero student response data.`,
     ' *',
-    ' * How to run:',
-    ' * 1. Open https://script.google.com and click "New project".',
-    ' * 2. Paste this script and press Save.',
-    ' * 3. Select "buildGoogleQuiz" in the toolbar and click Run.',
-    ' * 4. Open Execution Log to copy your new Google Quiz edit & share links.',
+    ' * How to run (free, no API key required):',
+    ' * 1. Go to https://script.google.com and click "New project".',
+    ' * 2. Paste this entire file into Code.gs and click Save.',
+    ' * 3. Select "createChalklineQuiz" and click Run.',
+    ' * 4. Open Execution Log at the bottom for your Quiz Editor & Live Form URLs.',
     ' */',
-    '',
-    'function buildGoogleQuiz() {',
-    `  const form = FormApp.create(${jsStr(quiz.title.trim() || 'Untitled Teacher Quiz')});`,
+    'function createChalklineQuiz() {',
+    `  var form = FormApp.create(${escapeJs(quiz.title || 'Classroom Quiz')});`,
+    `  form.setDescription(${escapeJs(quiz.description || '')});`,
     '  form.setIsQuiz(true);',
-    '  form.setCollectEmail(false); // Privacy guardrail: do not collect student emails',
+    '  form.setCollectEmail(false);',
+    '  form.setLimitOneResponsePerUser(false);',
     `  form.setShuffleQuestions(${quiz.shuffleQuestions ? 'true' : 'false'});`,
+    '',
   ];
 
-  if (quiz.description.trim()) {
-    lines.push(`  form.setDescription(${jsStr(quiz.description.trim())});`);
-  }
-
-  lines.push('');
-
   quiz.questions.forEach((q, idx) => {
-    const varName = `q${idx + 1}`;
+    const varName = `item${idx + 1}`;
     const prompt = q.prompt.trim() || `Question ${idx + 1}`;
-    const points = Math.max(0, Math.round(q.points || 0));
+    const points = Math.max(0, Math.round(Number(q.points) || 0));
 
-    lines.push(`  // Question ${idx + 1} (${q.type.replace('_', ' ')})`);
-
+    lines.push(`  // Question ${idx + 1}`);
     if (q.type === 'multiple_choice' || q.type === 'checkbox') {
-      const addMethod =
-        q.type === 'multiple_choice' ? 'addMultipleChoiceItem' : 'addCheckboxItem';
-      const uniqueOptions = Array.from(
-        new Set(q.options.map((o) => o.trim()).filter(Boolean))
-      );
-      const finalOptions =
-        uniqueOptions.length >= 2 ? uniqueOptions : ['Option A', 'Option B'];
+      const addMethod = q.type === 'checkbox' ? 'addCheckboxItem' : 'addMultipleChoiceItem';
+      const uniqueOptions = Array.from(new Set(q.options.map((o) => o.trim()).filter(Boolean)));
+      const safeOptions = uniqueOptions.length >= 2 ? uniqueOptions : ['Option A', 'Option B'];
 
-      const trimmedCorrect = new Set(
-        q.correctAnswers.map((a) => a.trim()).filter(Boolean)
-      );
-      const hasAnyMatch = finalOptions.some((opt) => trimmedCorrect.has(opt));
-
-      lines.push(`  const ${varName} = form.${addMethod}();`);
-      lines.push(`  ${varName}.setTitle(${jsStr(prompt)})`);
-      lines.push(`    .setRequired(${q.required ? 'true' : 'false'})`);
-      lines.push(`    .setPoints(${points})`);
-      lines.push('    .setChoices([');
-
-      finalOptions.forEach((opt, optIdx) => {
-        const isCorrect = hasAnyMatch ? trimmedCorrect.has(opt) : optIdx === 0;
-        const comma = optIdx < finalOptions.length - 1 ? ',' : '';
-        lines.push(`      ${varName}.createChoice(${jsStr(opt)}, ${isCorrect ? 'true' : 'false'})${comma}`);
+      lines.push(`  var ${varName} = form.${addMethod}();`);
+      lines.push(`  ${varName}.setTitle(${escapeJs(prompt)});`);
+      lines.push(`  ${varName}.setRequired(${q.required ? 'true' : 'false'});`);
+      lines.push(`  ${varName}.setPoints(${points});`);
+      lines.push(`  ${varName}.setChoices([`);
+      safeOptions.forEach((opt, optIdx) => {
+        const isCorrect = q.correctAnswers.includes(opt);
+        const comma = optIdx < safeOptions.length - 1 ? ',' : '';
+        lines.push(`    ${varName}.createChoice(${escapeJs(opt)}, ${isCorrect ? 'true' : 'false'})${comma}`);
       });
+      lines.push('  ]);');
 
-      lines.push('    ]);');
-
-      if (q.feedbackCorrect.trim()) {
+      if (q.feedbackCorrect?.trim()) {
         lines.push(
-          `  ${varName}.setFeedbackForCorrect(FormApp.createFeedback().setText(${jsStr(q.feedbackCorrect.trim())}).build());`
+          `  ${varName}.setFeedbackForCorrect(FormApp.createFeedback().setText(${escapeJs(q.feedbackCorrect.trim())}).build());`
         );
       }
-      if (q.feedbackIncorrect.trim()) {
+      if (q.feedbackIncorrect?.trim()) {
         lines.push(
-          `  ${varName}.setFeedbackForIncorrect(FormApp.createFeedback().setText(${jsStr(q.feedbackIncorrect.trim())}).build());`
+          `  ${varName}.setFeedbackForIncorrect(FormApp.createFeedback().setText(${escapeJs(q.feedbackIncorrect.trim())}).build());`
         );
       }
     } else if (q.type === 'short_answer') {
-      lines.push(`  const ${varName} = form.addTextItem();`);
-      lines.push(`  ${varName}.setTitle(${jsStr(prompt)})`);
-      lines.push(`    .setRequired(${q.required ? 'true' : 'false'})`);
-      lines.push(`    .setPoints(${points});`);
+      lines.push(`  var ${varName} = form.addTextItem();`);
+      lines.push(`  ${varName}.setTitle(${escapeJs(prompt)});`);
+      lines.push(`  ${varName}.setRequired(${q.required ? 'true' : 'false'});`);
+      lines.push(`  ${varName}.setPoints(${points});`);
+      const noteParts: string[] = [];
       if (q.correctAnswers.length > 0) {
+        noteParts.push(`Expected answer(s): ${q.correctAnswers.join(', ')}`);
+      }
+      if (q.feedbackCorrect?.trim()) {
+        noteParts.push(q.feedbackCorrect.trim());
+      }
+      if (noteParts.length > 0) {
         lines.push(
-          `  // Expected answer key reference: ${q.correctAnswers.join(' / ')}`
-        );
-        lines.push(
-          `  ${varName}.setGeneralFeedback(FormApp.createFeedback().setText(${jsStr(
-            q.feedbackCorrect.trim() || `Accepted answer(s): ${q.correctAnswers.join(', ')}`
-          )}).build());`
+          `  ${varName}.setGeneralFeedback(FormApp.createFeedback().setText(${escapeJs(noteParts.join(' · '))}).build());`
         );
       }
     } else {
-      lines.push(`  const ${varName} = form.addParagraphTextItem();`);
-      lines.push(`  ${varName}.setTitle(${jsStr(prompt)})`);
-      lines.push(`    .setRequired(${q.required ? 'true' : 'false'})`);
-      lines.push(`    .setPoints(${points});`);
-      if (q.feedbackCorrect.trim()) {
+      lines.push(`  var ${varName} = form.addParagraphTextItem();`);
+      lines.push(`  ${varName}.setTitle(${escapeJs(prompt)});`);
+      lines.push(`  ${varName}.setRequired(${q.required ? 'true' : 'false'});`);
+      lines.push(`  ${varName}.setPoints(${points});`);
+      if (q.feedbackCorrect?.trim()) {
         lines.push(
-          `  ${varName}.setGeneralFeedback(FormApp.createFeedback().setText(${jsStr(q.feedbackCorrect.trim())}).build());`
+          `  ${varName}.setGeneralFeedback(FormApp.createFeedback().setText(${escapeJs(q.feedbackCorrect.trim())}).build());`
         );
       }
     }
-
     lines.push('');
   });
 
-  lines.push('  Logger.log("Quiz created successfully!");');
-  lines.push('  Logger.log("Edit URL: " + form.getEditUrl());');
-  lines.push('  Logger.log("Published URL: " + form.getPublishedUrl());');
-  lines.push('  return { editUrl: form.getEditUrl(), publishedUrl: form.getPublishedUrl() };');
+  lines.push("  Logger.log('Quiz Editor URL: ' + form.getEditUrl());");
+  lines.push("  Logger.log('Student Quiz Link: ' + form.getPublishedUrl());");
   lines.push('}');
 
   return lines.join('\n');
 }
 
 /**
- * Generates a strictly non-destructive Google Drive Organizer Apps Script (.gs)
- * with an embedded rollback manifest and undoOrganization() function.
- * Never calls setTrashed() or any deletion method.
+ * Generates a non-destructive Google Drive Organizer Apps Script (.gs) from reviewed moves,
+ * including a Google Sheet Undo Log and one-click rollback function.
  */
-export function generateDriveOrganizerAppsScript(
-  rootFolderName: string,
-  moves: DriveMovePlanItem[],
-  strategyLabel: string
-): string {
+export function generateDriveMoveAppsScript(moves: DriveMovePlanItem[]): string {
   const selected = moves.filter((m) => m.selected);
-  const planJson = JSON.stringify(
-    selected.map((m) => ({
-      fileId: m.fileId,
-      fileName: m.fileName,
-      targetFolderPath: m.targetFolderPath,
-      originalParentId: m.currentParentIds[0] || 'root',
-    })),
-    null,
-    2
-  );
+  const payload = selected.map((m) => ({
+    fileId: m.fileId,
+    fileName: m.fileName,
+    targetFolderPath: m.targetFolderPath,
+  }));
 
   return `/**
- * Chalkline — Non-Destructive Google Drive Organizer
- * Strategy: ${strategyLabel}
- * Root Folder: ${rootFolderName}
- * Files Planned: ${selected.length}
- *
- * SAFETY GUARANTEE:
- * - Zero files are ever deleted or moved to Trash.
- * - Every move is recorded to PropertiesService so you can run undoOrganization() at any time.
+ * Chalkline — Non-Destructive Google Drive Organizer Script
+ * Selected files to organize: ${selected.length}
+ * Safety: NEVER deletes or trashes any file. Writes an Undo Log Sheet so every move can be reverted.
  *
  * How to run:
  * 1. Open https://script.google.com and create a new project.
- * 2. Paste this code and click Save.
- * 3. Run "organizeDriveNonDestructively" to move files into their structured folders.
- * 4. To revert every move, select "undoOrganization" and click Run.
+ * 2. Paste this file into Code.gs and click Save.
+ * 3. Run "organizeDriveFiles" to apply your reviewed moves.
+ * 4. To revert later, run "undoLastDriveRun" using the logged Sheet ID.
  */
 
-const MOVE_PLAN = ${planJson};
+var PLANNED_MOVES = ${safeJsonScript(payload)};
 
-function getOrCreateFolderPath_(pathStr) {
-  const segments = pathStr.split('/').map((s) => s.trim()).filter(Boolean);
-  let current = DriveApp.getRootFolder();
-  segments.forEach((segment) => {
-    const existing = current.getFoldersByName(segment);
-    current = existing.hasNext() ? existing.next() : current.createFolder(segment);
-  });
+function getOrCreateFolderPath_(pathString) {
+  var parts = pathString.split('/').filter(function(p) { return p.trim().length > 0; });
+  var current = DriveApp.getRootFolder();
+  for (var i = 0; i < parts.length; i++) {
+    var name = parts[i].trim();
+    var it = current.getFoldersByName(name);
+    current = it.hasNext() ? it.next() : current.createFolder(name);
+  }
   return current;
 }
 
-function findFileSafely_(entry) {
-  // Prefer exact Drive file ID when available; otherwise fall back to exact name lookup.
-  if (entry.fileId && !entry.fileId.startsWith('manual_') && !entry.fileId.startsWith('csv_')) {
+function organizeDriveFiles() {
+  var logSheet = SpreadsheetApp.create('Chalkline Drive Undo Log — ' + new Date().toISOString().slice(0, 10));
+  var sheet = logSheet.getActiveSheet();
+  sheet.appendRow(['File ID', 'File Name', 'Previous Folder ID', 'Destination Folder Path', 'Moved At']);
+
+  var moved = 0;
+  for (var i = 0; i < PLANNED_MOVES.length; i++) {
+    var item = PLANNED_MOVES[i];
     try {
-      return DriveApp.getFileById(entry.fileId);
-    } catch (e) {
-      Logger.log('ID lookup skipped for ' + entry.fileName + ', trying name lookup...');
+      var file = DriveApp.getFileById(item.fileId);
+      var parents = file.getParents();
+      var prevParentId = parents.hasNext() ? parents.next().getId() : DriveApp.getRootFolder().getId();
+      var targetFolder = getOrCreateFolderPath_(item.targetFolderPath);
+      file.moveTo(targetFolder);
+      sheet.appendRow([item.fileId, item.fileName, prevParentId, item.targetFolderPath, new Date().toISOString()]);
+      moved++;
+    } catch (err) {
+      Logger.log('Skipped "' + item.fileName + '": ' + err.message);
     }
   }
-  const byName = DriveApp.getFilesByName(entry.fileName);
-  return byName.hasNext() ? byName.next() : null;
+
+  Logger.log('Moved ' + moved + ' file(s) safely. Undo Log URL: ' + logSheet.getUrl());
+  Logger.log('Undo Log Sheet ID: ' + logSheet.getId());
 }
 
-function organizeDriveNonDestructively() {
-  const undoLog = [];
-  let movedCount = 0;
+function undoLastDriveRun() {
+  var UNDO_SHEET_ID = 'PASTE_UNDO_LOG_SHEET_ID_HERE';
+  var sheet = SpreadsheetApp.openById(UNDO_SHEET_ID).getActiveSheet();
+  var rows = sheet.getDataRange().getValues();
+  var restored = 0;
 
-  MOVE_PLAN.forEach((entry) => {
-    const file = findFileSafely_(entry);
-    if (!file) {
-      Logger.log('Skipped (not found): ' + entry.fileName);
-      return;
-    }
-
-    const parents = file.getParents();
-    const previousParentId = parents.hasNext() ? parents.next().getId() : DriveApp.getRootFolder().getId();
-    const targetFolder = getOrCreateFolderPath_(entry.targetFolderPath);
-
-    // Strictly non-destructive move (never calls setTrashed)
-    file.moveTo(targetFolder);
-    movedCount++;
-
-    undoLog.push({
-      fileId: file.getId(),
-      fileName: file.getName(),
-      previousParentId: previousParentId,
-      movedToFolderId: targetFolder.getId(),
-      movedToPath: entry.targetFolderPath
-    });
-  });
-
-  // Save undo log in 7KB chunks to safely stay under Google Apps Script's 9KB per-property limit
-  const props = PropertiesService.getUserProperties();
-  const prevCount = Number(props.getProperty('CHALKLINE_UNDO_COUNT') || '0');
-  for (let i = 0; i < prevCount; i++) {
-    props.deleteProperty('CHALKLINE_UNDO_' + i);
-  }
-  const serialized = JSON.stringify(undoLog);
-  const chunkSize = 7000;
-  const totalChunks = Math.ceil(serialized.length / chunkSize);
-  for (let i = 0; i < totalChunks; i++) {
-    props.setProperty('CHALKLINE_UNDO_' + i, serialized.slice(i * chunkSize, (i + 1) * chunkSize));
-  }
-  props.setProperty('CHALKLINE_UNDO_COUNT', String(totalChunks));
-
-  Logger.log('Non-destructive organization complete! Moved ' + movedCount + ' file(s).');
-  Logger.log('Run undoOrganization() anytime to move all files back to their original folders.');
-}
-
-function undoOrganization() {
-  const props = PropertiesService.getUserProperties();
-  const totalChunks = Number(props.getProperty('CHALKLINE_UNDO_COUNT') || '0');
-  let raw = '';
-  if (totalChunks > 0) {
-    for (let i = 0; i < totalChunks; i++) {
-      raw += props.getProperty('CHALKLINE_UNDO_' + i) || '';
-    }
-  } else {
-    raw = props.getProperty('CHALKLINE_LAST_UNDO_LOG') || '';
-  }
-
-  if (!raw) {
-    Logger.log('No recorded organization run found to undo.');
-    return;
-  }
-
-  const undoLog = JSON.parse(raw);
-  let restored = 0;
-
-  undoLog.forEach((record) => {
+  for (var i = 1; i < rows.length; i++) {
+    var fileId = rows[i][0];
+    var prevParentId = rows[i][2];
+    if (!fileId || !prevParentId) continue;
     try {
-      const file = DriveApp.getFileById(record.fileId);
-      const originalFolder =
-        record.previousParentId === 'root'
-          ? DriveApp.getRootFolder()
-          : DriveApp.getFolderById(record.previousParentId);
-      file.moveTo(originalFolder);
+      var file = DriveApp.getFileById(fileId);
+      var origFolder = DriveApp.getFolderById(prevParentId);
+      file.moveTo(origFolder);
       restored++;
     } catch (err) {
-      Logger.log('Could not restore ' + record.fileName + ': ' + err.message);
+      Logger.log('Could not restore file ' + fileId + ': ' + err.message);
     }
-  });
-
-  Logger.log('Undo complete! Restored ' + restored + ' of ' + undoLog.length + ' file(s) to their original folders.');
-}`;
+  }
+  Logger.log('Restored ' + restored + ' file(s) to their original folders.');
+}
+`;
 }
 
 /**
- * Generates a Google Apps Script (.gs) that scaffolds a draft Google Classroom
- * course, ordered Topics, and non-graded CourseWorkMaterials with zero student data.
+ * Generates a standalone rule-based Google Drive Organizer Apps Script (.gs) that works
+ * WITHOUT signing in to Google inside Chalkline at all!
  */
-export function generateClassroomAppsScript(blueprint: ClassroomBlueprint): string {
-  const coursePayload = {
-    name: blueprint.name.trim() || 'New Course',
-    section: blueprint.section.trim() || undefined,
-    descriptionHeading: blueprint.descriptionHeading.trim() || undefined,
-    description: blueprint.description.trim() || undefined,
-    room: blueprint.room.trim() || undefined,
-    ownerId: 'me',
-    courseState: 'PROVISIONED',
-  };
+export function generateStandaloneDriveRulesScript(options: {
+  strategy: DriveStrategy;
+  rootFolderName: string;
+  useRootPrefix: boolean;
+  rules: DriveKeywordRule[];
+}): string {
+  const cleanRoot = options.rootFolderName.trim().replace(/^\/+|\/+$/g, '');
+  const prefix = options.useRootPrefix && cleanRoot ? `${cleanRoot}/` : '';
+  const serializedRules = options.rules
+    .filter((r) => r.targetFolder.trim() && r.keywords.trim())
+    .map((r) => ({
+      keywords: r.keywords
+        .split(',')
+        .map((k) => k.trim().toLowerCase())
+        .filter(Boolean),
+      targetFolder: r.targetFolder.trim().replace(/^\/+|\/+$/g, ''),
+    }));
 
-  const topicsPayload = blueprint.topics.map((t) => ({
-    name: t.name.trim() || 'Untitled Topic',
-    materials: t.materials.map((m) => ({
-      title: m.title.trim() || 'Course Material',
-      description: m.description.trim(),
-      linkUrl: m.linkUrl.trim(),
+  return `/**
+ * Chalkline — Standalone Non-Destructive Google Drive Organizer
+ * Strategy: ${sanitizeCommentLine(options.strategy)}
+ * Safety: NEVER deletes or trashes files. Organizes loose files in My Drive root and logs an Undo Sheet.
+ *
+ * How to run (free, zero API keys, runs inside your own Google account):
+ * 1. Go to https://script.google.com and click "New project".
+ * 2. Paste this entire file into Code.gs and click Save.
+ * 3. Run "previewOrganization" first to see where files will move without changing anything.
+ * 4. Run "applyOrganization" when ready to move files safely.
+ */
+
+var STRATEGY = ${escapeJs(options.strategy)};
+var FOLDER_PREFIX = ${escapeJs(prefix)};
+var KEYWORD_RULES = ${safeJsonScript(serializedRules)};
+
+function classifyByType_(mime, name) {
+  var m = (mime || '').toLowerCase();
+  var lower = (name || '').toLowerCase();
+  if (m.indexOf('form') >= 0) return '01 Quizzes & Google Forms';
+  if (m.indexOf('document') >= 0 || /\\.(docx?|txt|md|rtf)$/.test(lower)) return '02 Documents & Worksheets';
+  if (m.indexOf('presentation') >= 0 || /\\.(pptx?|key)$/.test(lower)) return '03 Slide Decks';
+  if (m.indexOf('spreadsheet') >= 0 || /\\.(xlsx?|csv|tsv)$/.test(lower)) return '04 Spreadsheets & Trackers';
+  if (m.indexOf('pdf') >= 0 || /\\.pdf$/.test(lower)) return '05 PDFs & Printable Handouts';
+  if (m.indexOf('image/') === 0 || m.indexOf('video/') === 0 || m.indexOf('audio/') === 0) return '06 Images & Classroom Media';
+  return '07 Other Resources';
+}
+
+function resolveDestination_(file) {
+  var name = file.getName();
+  var lower = name.toLowerCase();
+  var mime = file.getMimeType();
+
+  if (STRATEGY === 'file_type') {
+    return FOLDER_PREFIX + classifyByType_(mime, name);
+  }
+
+  if (STRATEGY === 'year_term') {
+    var yearMatch = name.match(/\\b(20\\d{2})(?:\\s*[-–]\\s*(?:20)?(\\d{2}))?\\b/);
+    var yearLabel = yearMatch ? (yearMatch[2] ? yearMatch[1] + '-' + yearMatch[2] : yearMatch[1]) : String(file.getLastUpdated().getFullYear());
+    var unitMatch = name.match(/\\b(?:unit|chapter|ch|module|week)\\s*0?(\\d{1,2})\\b/i);
+    if (unitMatch) {
+      var num = unitMatch[1].length === 1 ? '0' + unitMatch[1] : unitMatch[1];
+      return FOLDER_PREFIX + yearLabel + '/Unit ' + num;
+    }
+    return FOLDER_PREFIX + yearLabel;
+  }
+
+  for (var i = 0; i < KEYWORD_RULES.length; i++) {
+    var rule = KEYWORD_RULES[i];
+    for (var j = 0; j < rule.keywords.length; j++) {
+      if (lower.indexOf(rule.keywords[j]) >= 0) {
+        return FOLDER_PREFIX + rule.targetFolder;
+      }
+    }
+  }
+
+  if (STRATEGY === 'custom_rules') return '';
+  return FOLDER_PREFIX + classifyByType_(mime, name);
+}
+
+function getOrCreateFolderPath_(pathString) {
+  var parts = pathString.split('/').filter(function(p) { return p.trim().length > 0; });
+  var current = DriveApp.getRootFolder();
+  for (var i = 0; i < parts.length; i++) {
+    var name = parts[i].trim();
+    var it = current.getFoldersByName(name);
+    current = it.hasNext() ? it.next() : current.createFolder(name);
+  }
+  return current;
+}
+
+function previewOrganization() {
+  var files = DriveApp.getRootFolder().getFiles();
+  var count = 0;
+  while (files.hasNext()) {
+    var f = files.next();
+    var dest = resolveDestination_(f);
+    if (dest) {
+      Logger.log('[PREVIEW] ' + f.getName() + '  -->  ' + dest);
+      count++;
+    }
+  }
+  Logger.log('Dry run complete. ' + count + ' loose file(s) would be organized.');
+}
+
+function applyOrganization() {
+  var root = DriveApp.getRootFolder();
+  var files = root.getFiles();
+  var logSheet = SpreadsheetApp.create('Chalkline Drive Undo Log — ' + new Date().toISOString().slice(0, 10));
+  var sheet = logSheet.getActiveSheet();
+  sheet.appendRow(['File ID', 'File Name', 'Previous Folder ID', 'Destination Folder Path', 'Moved At']);
+
+  var moved = 0;
+  while (files.hasNext()) {
+    var f = files.next();
+    if (f.getId() === logSheet.getId()) continue;
+    var dest = resolveDestination_(f);
+    if (!dest) continue;
+    try {
+      var target = getOrCreateFolderPath_(dest);
+      f.moveTo(target);
+      sheet.appendRow([f.getId(), f.getName(), root.getId(), dest, new Date().toISOString()]);
+      moved++;
+    } catch (err) {
+      Logger.log('Skipped "' + f.getName() + '": ' + err.message);
+    }
+  }
+  Logger.log('Safely moved ' + moved + ' file(s). Undo Log: ' + logSheet.getUrl());
+}
+`;
+}
+
+/**
+ * Generates a self-contained Google Apps Script (.gs) that builds a native Google Slides
+ * presentation with title slide, content slides, and presenter speaker notes.
+ */
+export function generateSlidesAppsScript(deck: SlideDeckDraft): string {
+  const safeTitleComment = sanitizeCommentLine(deck.title || 'Classroom Slide Deck');
+  const slidesData = deck.slides.map((s) => ({
+    title: s.title.trim() || 'Slide',
+    bullets: s.bullets.map((b) => b.trim()).filter(Boolean),
+    speakerNotes: s.speakerNotes.trim(),
+  }));
+
+  return `/**
+ * Chalkline — Google Slides Presentation Builder Script
+ * Title: ${safeTitleComment}
+ * Slides: Title Slide + ${slidesData.length} Content Slide(s)
+ * Privacy: Zero paid API keys and zero student data collected.
+ *
+ * How to run (free, runs inside your own Google account):
+ * 1. Go to https://script.google.com and click "New project".
+ * 2. Paste this entire file into Code.gs and click Save.
+ * 3. Select "createChalklineSlideDeck" and click Run.
+ * 4. Open Execution Log at the bottom for your Google Slides URL.
+ */
+
+var DECK_TITLE = ${escapeJs(deck.title || 'Classroom Slide Deck')};
+var DECK_SUBTITLE = ${escapeJs(deck.subtitle || 'Created with Chalkline')};
+var SLIDES_DATA = ${safeJsonScript(slidesData)};
+
+function createChalklineSlideDeck() {
+  var presentation = SlidesApp.create(DECK_TITLE);
+  var firstSlide = presentation.getSlides()[0];
+
+  // Style Title Slide
+  firstSlide.getBackground().setSolidFill('#1E5641');
+  var titleShapes = firstSlide.getShapes();
+  if (titleShapes.length > 0) {
+    var tRange = titleShapes[0].getText();
+    tRange.setText(DECK_TITLE);
+    tRange.getTextStyle().setForegroundColor('#FFFFFF').setBold(true);
+  }
+  if (titleShapes.length > 1) {
+    var sRange = titleShapes[1].getText();
+    sRange.setText(DECK_SUBTITLE);
+    sRange.getTextStyle().setForegroundColor('#DCEEE5');
+  }
+
+  // Add Content Slides
+  for (var i = 0; i < SLIDES_DATA.length; i++) {
+    var item = SLIDES_DATA[i];
+    var slide = presentation.appendSlide(SlidesApp.PredefinedLayout.TITLE_AND_BODY);
+    slide.getBackground().setSolidFill('#F8FAFC');
+
+    var shapes = slide.getShapes();
+    if (shapes.length > 0) {
+      var headingRange = shapes[0].getText();
+      headingRange.setText(item.title);
+      headingRange.getTextStyle().setForegroundColor('#0F172A').setBold(true);
+    }
+
+    if (shapes.length > 1 && item.bullets.length > 0) {
+      var bodyRange = shapes[1].getText();
+      bodyRange.setText(item.bullets.join('\\n'));
+      bodyRange.getTextStyle().setForegroundColor('#1E293B').setFontSize(18);
+      bodyRange.getListStyle().applyListPreset(SlidesApp.ListPreset.DISC_CIRCLE_SQUARE);
+    }
+
+    if (item.speakerNotes) {
+      var notesShape = slide.getNotesPage().getSpeakerNotesShape();
+      if (notesShape) {
+        notesShape.getText().setText(item.speakerNotes);
+      }
+    }
+  }
+
+  Logger.log('Google Slides URL: ' + presentation.getUrl());
+}
+`;
+}
+
+/**
+ * Generates a Google Apps Script (.gs) that creates a formatted Google Doc
+ * containing the Student Worksheet followed by a separate Teacher Answer Key page.
+ */
+export function generateWorksheetAppsScript(sheet: WorksheetDraft): string {
+  const safeTitleComment = sanitizeCommentLine(sheet.title || 'Classroom Worksheet');
+  const sectionsData = sheet.sections.map((sec) => ({
+    heading: sec.heading.trim() || 'Section',
+    instructions: sec.instructions.trim(),
+    items: sec.items.map((it) => ({
+      prompt: it.prompt.trim(),
+      answer: it.answer.trim(),
     })),
   }));
 
   return `/**
- * Chalkline — Google Classroom Course Builder Script
- * Course: ${coursePayload.name}
- * Topics: ${topicsPayload.length} | Privacy: Zero student rosters or student emails
+ * Chalkline — Google Docs Student Worksheet & Teacher Key Script
+ * Title: ${safeTitleComment}
+ * Privacy: Zero paid API keys and zero student data collected.
  *
- * IMPORTANT ONE-TIME SETUP IN APPS SCRIPT:
- * 1. Open https://script.google.com and create a new project.
- * 2. In the left sidebar, click "+" next to "Services".
- * 3. Select "Google Classroom API" and click "Add".
- * 4. Paste this script, click Save, and run "buildGoogleClassroom".
- *
- * Note: The course is created in PROVISIONED (draft) state so you can review
- * every topic and material inside Google Classroom before publishing.
+ * How to run:
+ * 1. Go to https://script.google.com and click "New project".
+ * 2. Paste this entire file into Code.gs and click Save.
+ * 3. Select "createChalklineWorksheet" and click Run.
+ * 4. Open Execution Log at the bottom for your Google Doc URL.
  */
 
-const COURSE_CONFIG = ${JSON.stringify(coursePayload, null, 2)};
+var WORKSHEET_TITLE = ${escapeJs(sheet.title || 'Classroom Worksheet')};
+var DIRECTIONS = ${escapeJs(sheet.directions || '')};
+var WORD_BANK = ${safeJsonScript(sheet.wordBank.map((w) => w.trim()).filter(Boolean))};
+var SECTIONS = ${safeJsonScript(sectionsData)};
 
-const TOPICS_CONFIG = ${JSON.stringify(topicsPayload, null, 2)};
+function createChalklineWorksheet() {
+  var doc = DocumentApp.create(WORKSHEET_TITLE);
+  var body = doc.getBody();
 
-function buildGoogleClassroom() {
-  // 1. Create the course in draft (PROVISIONED) state
-  const createdCourse = Classroom.Courses.create(COURSE_CONFIG);
-  const courseId = createdCourse.id;
-  Logger.log('Created draft course: ' + createdCourse.name + ' (ID: ' + courseId + ')');
+  var header = body.appendParagraph('Name: ____________________________        Date: __________________');
+  header.setSpacingAfter(10);
 
-  // 2. Create ordered topics and non-graded reference materials
-  TOPICS_CONFIG.forEach((topicSpec) => {
-    const createdTopic = Classroom.Courses.Topics.create(
-      { name: topicSpec.name },
-      courseId
-    );
-    Logger.log('  + Topic: ' + createdTopic.name);
+  var titleP = body.appendParagraph(WORKSHEET_TITLE);
+  titleP.setHeading(DocumentApp.ParagraphHeading.HEADING1);
 
-    (topicSpec.materials || []).forEach((mat) => {
-      const materialBody = {
-        title: mat.title,
-        description: mat.description || undefined,
-        topicId: createdTopic.topicId,
-        state: 'DRAFT'
-      };
+  if (DIRECTIONS) {
+    var dirP = body.appendParagraph('Directions: ' + DIRECTIONS);
+    dirP.setSpacingAfter(8);
+  }
 
-      if (mat.linkUrl && /^https?:\\/\\//i.test(mat.linkUrl)) {
-        materialBody.materials = [
-          {
-            link: {
-              url: mat.linkUrl,
-              title: mat.title
-            }
-          }
-        ];
-      }
+  if (WORD_BANK.length > 0) {
+    var wbP = body.appendParagraph('Word Bank: ' + WORD_BANK.join('   •   '));
+    wbP.setBold(true);
+    wbP.setSpacingAfter(12);
+  }
 
-      Classroom.Courses.CourseWorkMaterials.create(materialBody, courseId);
-      Logger.log('      - Material: ' + mat.title);
-    });
-  });
+  var qNum = 0;
+  var answerRows = [];
 
-  Logger.log('Done! Review your new draft classroom here: ' + createdCourse.alternateLink);
-  return createdCourse.alternateLink;
-}`;
+  for (var s = 0; s < SECTIONS.length; s++) {
+    var sec = SECTIONS[s];
+    var secHeading = body.appendParagraph(sec.heading);
+    secHeading.setHeading(DocumentApp.ParagraphHeading.HEADING2);
+    if (sec.instructions) {
+      var instP = body.appendParagraph(sec.instructions);
+      instP.setItalic(true);
+      instP.setSpacingAfter(6);
+    }
+
+    for (var i = 0; i < sec.items.length; i++) {
+      var item = sec.items[i];
+      qNum++;
+      var qP = body.appendParagraph(qNum + '. ' + item.prompt);
+      qP.setSpacingBefore(6);
+      qP.setSpacingAfter(4);
+      var lineP = body.appendParagraph('____________________________________________________________________');
+      lineP.setSpacingAfter(10);
+      answerRows.push(qNum + '. ' + (item.answer || '(Open-ended / teacher graded)'));
+    }
+  }
+
+  // Separate Teacher Answer Key page
+  body.appendPageBreak();
+  var keyTitle = body.appendParagraph('Teacher Answer Key — ' + WORKSHEET_TITLE);
+  keyTitle.setHeading(DocumentApp.ParagraphHeading.HEADING1);
+
+  for (var k = 0; k < answerRows.length; k++) {
+    var ansP = body.appendParagraph(answerRows[k]);
+    ansP.setSpacingAfter(4);
+  }
+
+  doc.saveAndClose();
+  Logger.log('Google Doc URL: ' + doc.getUrl());
+}
+`;
 }
 
 /**
- * Generates a standalone Google Apps Script (.gs) that builds a themed
- * Google Slides presentation with formatted layouts and teacher speaker notes.
+ * Generates a Google Apps Script (.gs) that creates a formatted Lesson Plan
+ * in Google Docs with objectives, materials, a timed sequence table, assessment, and differentiation.
  */
-export function generateSlidesAppsScript(deck: SlideDeckDraft): string {
-  const palette = SLIDE_THEMES[deck.theme] || SLIDE_THEMES.parchment_sage;
-  const deckData = {
-    title: deck.title.trim() || 'Untitled Lesson Presentation',
-    subtitle: deck.subtitle.trim(),
-    sourceName: deck.sourceName.trim(),
-    theme: palette,
-    slides: deck.slides.map((s) => ({
-      layout: s.layout,
-      heading: s.heading,
-      subheading: s.subheading,
-      bullets: s.bullets.filter((b) => b.trim()),
-      rightColumnTitle: s.rightColumnTitle || '',
-      rightColumnBullets: (s.rightColumnBullets || []).filter((b) => b.trim()),
-      speakerNotes: s.speakerNotes || '',
+export function generateLessonAppsScript(plan: LessonPlanDraft): string {
+  const safeTitleComment = sanitizeCommentLine(plan.title || 'Classroom Lesson Plan');
+  const totalMinutes =
+    plan.phases.reduce((sum, p) => sum + (Number(p.minutes) || 0), 0) ||
+    plan.durationMinutes ||
+    60;
+
+  const payload = {
+    title: plan.title || 'Classroom Lesson Plan',
+    courseUnit: plan.courseUnit || 'Alberta Classroom Lesson Plan',
+    durationMinutes: totalMinutes,
+    objectives: plan.objectives.map((o) => o.trim()).filter(Boolean),
+    materials: plan.materials.map((m) => m.trim()).filter(Boolean),
+    phases: plan.phases.map((p) => ({
+      name: p.name.trim() || 'Phase',
+      minutes: Math.max(1, Number(p.minutes) || 10),
+      teacherActions: p.teacherActions.trim(),
+      studentActions: p.studentActions.trim(),
     })),
+    assessment: plan.assessment.trim(),
+    differentiation: plan.differentiation.trim(),
   };
 
   return `/**
- * Chalkline — Google Slides Lesson Deck Builder Script
- * Presentation: ${deckData.title}
- * Slides: ${deckData.slides.length} | Theme: ${palette.label}
- * Privacy: Zero student data collected
+ * Chalkline — Google Docs Lesson Plan Builder Script
+ * Title: ${safeTitleComment}
+ * Duration: ${totalMinutes} minutes
+ * Privacy: Zero paid API keys and zero student data collected.
  *
  * How to run:
- * 1. Open https://script.google.com and click "New project".
- * 2. Paste this script and click Save.
- * 3. Select "buildGoogleSlidesDeck" and click Run.
- * 4. Open Execution Log to copy your new Google Slides URL.
+ * 1. Go to https://script.google.com and click "New project".
+ * 2. Paste this entire file into Code.gs and click Save.
+ * 3. Select "createChalklineLessonPlan" and click Run.
+ * 4. Open Execution Log at the bottom for your Google Doc URL.
  */
 
-const DECK_CONFIG = ${JSON.stringify(deckData, null, 2)};
+var LESSON = ${safeJsonScript(payload)};
 
-function buildGoogleSlidesDeck() {
-  const presentation = SlidesApp.create(DECK_CONFIG.title);
-  const theme = DECK_CONFIG.theme;
+function createChalklineLessonPlan() {
+  var doc = DocumentApp.create(LESSON.title);
+  var body = doc.getBody();
 
-  DECK_CONFIG.slides.forEach((spec, idx) => {
-    const slide = presentation.appendSlide(SlidesApp.PredefinedLayout.BLANK);
-    const isHero = spec.layout === 'title' || spec.layout === 'section';
-    const bgHex = isHero ? theme.titleBgHex : theme.bgHex;
-    const headHex = isHero ? theme.titleTextHex : theme.textHex;
-    const bodyHex = isHero ? theme.titleMutedHex : theme.textHex;
-    const accentHex = isHero ? theme.titleMutedHex : theme.accentHex;
+  var titleP = body.appendParagraph(LESSON.title);
+  titleP.setHeading(DocumentApp.ParagraphHeading.HEADING1);
 
-    slide.getBackground().setSolidFill(bgHex);
+  var metaP = body.appendParagraph(LESSON.courseUnit + '  ·  ' + LESSON.durationMinutes + ' minutes');
+  metaP.setSpacingAfter(12);
 
-    function addBox(x, y, w, h, text, sizePt, bold, colorHex, bullets) {
-      if (!text || !text.trim()) return;
-      const box = slide.insertTextBox(text, x, y, w, h);
-      const range = box.getText();
-      range.getTextStyle()
-        .setFontFamily(bold ? 'Georgia' : 'Arial')
-        .setFontSize(sizePt)
-        .setBold(bold)
-        .setForegroundColor(colorHex);
-      if (bullets) {
-        range.getListStyle().applyListPreset(SlidesApp.ListPreset.DISC_CIRCLE_SQUARE);
-      }
+  if (LESSON.objectives.length > 0) {
+    body.appendParagraph('Learning Objectives').setHeading(DocumentApp.ParagraphHeading.HEADING2);
+    for (var o = 0; o < LESSON.objectives.length; o++) {
+      body.appendListItem(LESSON.objectives[o]);
     }
-
-    if (spec.layout === 'title') {
-      addBox(56, 96, 608, 28, DECK_CONFIG.sourceName || 'Lesson Presentation', 13, false, accentHex, false);
-      addBox(56, 130, 608, 110, spec.heading, 36, true, headHex, false);
-      addBox(56, 246, 560, 70, spec.subheading || DECK_CONFIG.subtitle, 17, false, bodyHex, false);
-    } else if (spec.layout === 'section') {
-      addBox(56, 125, 200, 26, 'Section ' + String(idx).padStart(2, '0'), 14, false, accentHex, false);
-      addBox(56, 158, 608, 95, spec.heading, 32, true, headHex, false);
-      addBox(56, 258, 560, 60, spec.subheading, 16, false, bodyHex, false);
-    } else if (spec.layout === 'two_column') {
-      addBox(48, 34, 624, 52, spec.heading, 25, true, headHex, false);
-      addBox(48, 96, 292, 28, spec.subheading, 15, true, accentHex, false);
-      addBox(48, 128, 292, 235, (spec.bullets || []).join('\\n'), 14, false, bodyHex, true);
-      addBox(376, 96, 296, 28, spec.rightColumnTitle, 15, true, accentHex, false);
-      addBox(376, 128, 296, 235, (spec.rightColumnBullets || []).join('\\n'), 14, false, bodyHex, true);
-    } else {
-      const eyebrow =
-        spec.layout === 'question'
-          ? 'Check for Understanding'
-          : spec.layout === 'summary'
-          ? 'Key Takeaways'
-          : spec.subheading;
-      addBox(48, 28, 624, 24, eyebrow, 12, true, accentHex, false);
-      addBox(48, eyebrow ? 52 : 34, 624, 54, spec.heading, 25, true, headHex, false);
-      addBox(48, 118, 624, 245, (spec.bullets || []).join('\\n'), 16, false, bodyHex, true);
-    }
-
-    if (spec.speakerNotes) {
-      try {
-        slide.getNotesPage().getSpeakerNotesShape().getText().setText(spec.speakerNotes);
-      } catch (e) {
-        Logger.log('Skipped speaker notes on slide ' + (idx + 1) + ': ' + e.message);
-      }
-    }
-  });
-
-  // Remove initial default blank slide
-  const allSlides = presentation.getSlides();
-  if (allSlides.length > DECK_CONFIG.slides.length) {
-    allSlides[0].remove();
   }
 
-  Logger.log('Google Slides deck created!');
-  Logger.log('Open presentation: ' + presentation.getUrl());
-  return presentation.getUrl();
-}`;
+  if (LESSON.materials.length > 0) {
+    body.appendParagraph('Materials & Prep').setHeading(DocumentApp.ParagraphHeading.HEADING2);
+    for (var m = 0; m < LESSON.materials.length; m++) {
+      body.appendListItem(LESSON.materials[m]);
+    }
+  }
+
+  body.appendParagraph('Lesson Sequence & Timing').setHeading(DocumentApp.ParagraphHeading.HEADING2);
+  var rows = [['Phase & Time', 'Teacher Actions', 'Student Actions']];
+  for (var i = 0; i < LESSON.phases.length; i++) {
+    var p = LESSON.phases[i];
+    rows.push([p.name + ' (' + p.minutes + ' min)', p.teacherActions, p.studentActions]);
+  }
+  var table = body.appendTable(rows);
+  var headerRow = table.getRow(0);
+  for (var c = 0; c < headerRow.getNumCells(); c++) {
+    headerRow.getCell(c).setBackgroundColor('#EFF7F3');
+    headerRow.getCell(c).editAsText().setBold(true);
+  }
+
+  if (LESSON.assessment) {
+    body.appendParagraph('Formative Assessment / Exit Check').setHeading(DocumentApp.ParagraphHeading.HEADING2);
+    body.appendParagraph(LESSON.assessment);
+  }
+
+  if (LESSON.differentiation) {
+    body.appendParagraph('Differentiation & ELL Support').setHeading(DocumentApp.ParagraphHeading.HEADING2);
+    body.appendParagraph(LESSON.differentiation);
+  }
+
+  doc.saveAndClose();
+  Logger.log('Google Doc URL: ' + doc.getUrl());
+}
+`;
 }
 

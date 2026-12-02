@@ -1,32 +1,36 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  FolderTree,
-  RefreshCw,
-  ShieldCheck,
+  AlertCircle,
   Code2,
-  Play,
+  FolderInput,
+  FolderTree,
+  Loader2,
+  Plus,
+  RefreshCw,
   RotateCcw,
   Search,
-  Check,
-  Plus,
-  Loader2,
-  FolderOpen,
-  ArrowRight,
-  AlertCircle,
+  Trash2,
 } from 'lucide-react';
 import {
+  generateDriveMoveAppsScript,
+  generateStandaloneDriveRulesScript,
+} from '../lib/appsScriptGenerator';
+import {
+  buildDriveMovePlan,
+  DEFAULT_TEACHER_RULES,
+  getFriendlyFileTypeLabel,
+} from '../lib/drivePlanner';
+import {
   executeDriveMovePlan,
+  listDriveFilesInFolder,
   listDriveFolders,
-  listFilesInFolder,
-  listTopLevelDriveFolders,
-  undoDriveRun,
+  revertDriveUndoRun,
 } from '../lib/googleWorkspace';
-import { fetchApiJson } from '../lib/apiClient';
-import { generateDriveOrganizerAppsScript } from '../lib/appsScriptGenerator';
 import type {
   ConfirmActionConfig,
   DriveFileItem,
   DriveFolderItem,
+  DriveKeywordRule,
   DriveMovePlanItem,
   DriveStrategy,
   DriveUndoRun,
@@ -45,7 +49,6 @@ interface DriveOrganizerViewProps {
     code: string;
   }) => void;
   onRequestConfirm: (config: ConfirmActionConfig) => void;
-  onDraftBadgeChange?: (badge: string | null) => void;
   onToast: (
     type: 'success' | 'error' | 'info',
     title: string,
@@ -53,23 +56,24 @@ interface DriveOrganizerViewProps {
   ) => void;
 }
 
-const STRATEGY_LABELS: Record<DriveStrategy, string> = {
-  subject_unit: 'By Subject & Unit (AI-Assisted)',
-  file_type: 'By File Type (Docs, Slides, PDFs, Forms)',
-  academic_term: 'By Academic Term & Year',
-  custom: 'Custom Teacher Rules',
+const STRATEGY_META: Record<DriveStrategy, { label: string; description: string }> = {
+  subject_keywords: {
+    label: 'Subject & Resource Rules',
+    description: 'Matches filenames against editable teacher keywords (quizzes, slides, science, math, ELA, etc.) with automatic file-type fallback.',
+  },
+  file_type: {
+    label: 'By File Type',
+    description: 'Cleanly groups Google Forms, Docs, Slides, Sheets, PDFs, and media into numbered resource folders.',
+  },
+  year_term: {
+    label: 'By School Year & Unit',
+    description: 'Groups files by year (detected from filename or modified date) and optional Term / Unit subfolder.',
+  },
+  custom_rules: {
+    label: 'Custom Rules Only',
+    description: 'Moves only files matching your exact custom keyword rules and leaves unmatched files untouched.',
+  },
 };
-
-function friendlyMime(mime: string): string {
-  const m = mime.toLowerCase();
-  if (m.includes('document')) return 'Google Doc';
-  if (m.includes('presentation')) return 'Google Slides';
-  if (m.includes('spreadsheet')) return 'Google Sheet';
-  if (m.includes('form')) return 'Google Form';
-  if (m.includes('pdf')) return 'PDF';
-  if (m.startsWith('image/')) return 'Image';
-  return 'File';
-}
 
 export const DriveOrganizerView: React.FC<DriveOrganizerViewProps> = ({
   accessToken,
@@ -79,997 +83,709 @@ export const DriveOrganizerView: React.FC<DriveOrganizerViewProps> = ({
   onMarkRunReverted,
   onOpenScript,
   onRequestConfirm,
-  onDraftBadgeChange,
   onToast,
 }) => {
-  const [activeTab, setActiveTab] = useState<'organize' | 'undo'>('organize');
-
-  // Drive browse state
   const [folders, setFolders] = useState<DriveFolderItem[]>([]);
-  const [topLevelFolders, setTopLevelFolders] = useState<DriveFolderItem[]>([]);
   const [selectedFolderId, setSelectedFolderId] = useState('root');
-  const [isLoadingDrive, setIsLoadingDrive] = useState(false);
-  const [scanFoundCount, setScanFoundCount] = useState(0);
-  const [scannedFiles, setScannedFiles] = useState<DriveFileItem[]>([]);
+  const [files, setFiles] = useState<DriveFileItem[]>([]);
+  const [isScanning, setIsScanning] = useState(false);
+  const [scanError, setScanError] = useState<string | null>(null);
 
-  // Offline / Script-only manual file inventory input
-  const [manualInput, setManualInput] = useState('');
+  // Rule configuration
+  const [strategy, setStrategy] = useState<DriveStrategy>('subject_keywords');
+  const [useRootPrefix, setUseRootPrefix] = useState(true);
+  const [rootFolderName, setRootFolderName] = useState('Organized Teaching Files');
+  const [rules, setRules] = useState<DriveKeywordRule[]>(DEFAULT_TEACHER_RULES);
 
-  // Planning controls
-  const [strategy, setStrategy] = useState<DriveStrategy>('subject_unit');
-  const [placementMode, setPlacementMode] = useState<'match_existing' | 'new_archive'>(
-    'match_existing'
-  );
-  const [rootFolderName, setRootFolderName] = useState('Organized Teaching Archive');
-  const [customRules, setCustomRules] = useState('');
-  const [isPlanning, setIsPlanning] = useState(false);
-  const [planError, setPlanError] = useState<string | null>(null);
-  const [movePlan, setMovePlan] = useState<DriveMovePlanItem[]>([]);
-  const [searchQuery, setSearchQuery] = useState('');
+  // Move preview plan & filters
+  const [plan, setPlan] = useState<DriveMovePlanItem[]>([]);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [progressNote, setProgressNote] = useState<string | null>(null);
 
-  useEffect(() => {
-    onDraftBadgeChange?.(
-      movePlan.length > 0 ? `${movePlan.length} files` : null
-    );
-  }, [movePlan.length, onDraftBadgeChange]);
-
-  // Live execution progress
-  const [progress, setProgress] = useState<{
-    done: number;
-    total: number;
-    label: string;
-  } | null>(null);
-
-  const selectedFolderName = useMemo(() => {
-    if (selectedFolderId === 'root') return 'My Drive (All Loose Root Files)';
-    return folders.find((f) => f.id === selectedFolderId)?.name || 'Selected Folder';
-  }, [selectedFolderId, folders]);
-
-  const movableFiles = useMemo(
-    () => scannedFiles.filter((f) => f.canMove !== false),
-    [scannedFiles]
-  );
-  const readOnlyCount = scannedFiles.length - movableFiles.length;
-
-  const loadFoldersAndFiles = async (folderId: string) => {
-    if (!accessToken) return;
-    setIsLoadingDrive(true);
-    setScanFoundCount(0);
-    setPlanError(null);
-    try {
-      const [folderList, topFolders] = await Promise.all([
-        listDriveFolders(accessToken),
-        listTopLevelDriveFolders(accessToken),
-      ]);
-      setFolders(folderList);
-      setTopLevelFolders(topFolders);
-
-      const resolvedName =
-        folderId === 'root'
-          ? 'My Drive (Loose)'
-          : folderList.find((f) => f.id === folderId)?.name || 'Selected Folder';
-
-      const fileList = await listFilesInFolder(
-        accessToken,
-        folderId,
-        resolvedName,
-        (count) => setScanFoundCount(count)
-      );
-
-      setScannedFiles(fileList);
-      setMovePlan([]);
-    } catch (err) {
-      setPlanError(
-        err instanceof Error
-          ? err.message
-          : 'Could not read Google Drive folders. Reconnect Google if your session expired.'
-      );
-    } finally {
-      setIsLoadingDrive(false);
-    }
-  };
+  const selectedFolderName =
+    selectedFolderId === 'root'
+      ? 'My Drive (Loose Root Files)'
+      : folders.find((f) => f.id === selectedFolderId)?.name || 'Selected Folder';
 
   useEffect(() => {
-    if (accessToken && folders.length === 0 && scannedFiles.length === 0) {
-      void loadFoldersAndFiles('root');
+    if (!accessToken) {
+      setFolders([]);
+      return;
     }
+    void listDriveFolders(accessToken)
+      .then(setFolders)
+      .catch(() => {
+        // Folder list is optional; root scan still works
+      });
   }, [accessToken]);
 
-  const handleFolderChange = (nextId: string) => {
-    setSelectedFolderId(nextId);
-    if (accessToken) {
-      void loadFoldersAndFiles(nextId);
-    }
-  };
-
-  const handleLoadManualInventory = () => {
-    const lines = manualInput
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter(Boolean);
-    if (lines.length === 0) {
-      setPlanError('Paste one filename per line to build an Apps Script organization plan.');
+  const regeneratePlan = (
+    sourceFiles: DriveFileItem[],
+    nextStrategy = strategy,
+    nextPrefix = useRootPrefix,
+    nextRoot = rootFolderName,
+    nextRules = rules
+  ) => {
+    if (sourceFiles.length === 0) {
+      setPlan([]);
       return;
     }
-
-    const parsed: DriveFileItem[] = lines.map((line, i) => {
-      const cleanName = line.split(',')[0].replace(/^"|"$/g, '').trim();
-      const lower = cleanName.toLowerCase();
-      let mimeType = 'application/vnd.google-apps.document';
-      if (lower.endsWith('.pdf')) mimeType = 'application/pdf';
-      else if (lower.endsWith('.pptx') || lower.includes('slides'))
-        mimeType = 'application/vnd.google-apps.presentation';
-      else if (lower.endsWith('.xlsx') || lower.endsWith('.csv') || lower.includes('sheet'))
-        mimeType = 'application/vnd.google-apps.spreadsheet';
-      else if (lower.includes('quiz') || lower.includes('form'))
-        mimeType = 'application/vnd.google-apps.form';
-      else if (/\.(png|jpg|jpeg|webp)$/.test(lower)) mimeType = 'image/png';
-
-      return {
-        id: `manual_${Date.now()}_${i}`,
-        name: cleanName,
-        mimeType,
-        parents: ['root'],
-        currentFolderName: 'My Drive (Loose)',
-        canMove: true,
-      };
+    const nextPlan = buildDriveMovePlan(sourceFiles, {
+      strategy: nextStrategy,
+      useRootPrefix: nextPrefix,
+      rootFolderName: nextRoot,
+      rules: nextRules,
     });
-
-    setScannedFiles(parsed);
-    setMovePlan([]);
-    setPlanError(null);
-    onToast(
-      'info',
-      `Loaded ${parsed.length} loose filenames`,
-      'Choose a strategy to preview the folder plan.'
-    );
+    setPlan(nextPlan);
   };
 
-  const handleGeneratePlan = async () => {
-    setPlanError(null);
-    if (movableFiles.length === 0) {
-      setPlanError('Scan a Google Drive folder with loose files or load a filename list first.');
-      return;
-    }
-
-    setIsPlanning(true);
-    try {
-      const useExisting =
-        placementMode === 'match_existing' && selectedFolderId === 'root';
-      const data = await fetchApiJson<{ moves: DriveMovePlanItem[] }>(
-        '/api/drive/plan',
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            files: movableFiles,
-            strategy,
-            rootFolderName: rootFolderName.trim() || 'Organized Teaching Archive',
-            customRules,
-            useExistingFolders: useExisting,
-            existingFolders: useExisting ? topLevelFolders.map((f) => f.name) : [],
-          }),
-        },
-        'Could not generate folder organization plan.'
-      );
-      setMovePlan(data.moves);
-      onToast(
-        'success',
-        `Planned all ${data.moves.length} loose files`,
-        'Review destination folders below before moving or exporting.'
-      );
-    } catch (err) {
-      setPlanError(err instanceof Error ? err.message : 'Unable to generate move plan.');
-    } finally {
-      setIsPlanning(false);
-    }
-  };
-
-  const filteredPlan = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return movePlan;
-    return movePlan.filter(
-      (m) =>
-        m.fileName.toLowerCase().includes(q) ||
-        m.targetFolderPath.toLowerCase().includes(q) ||
-        m.reason.toLowerCase().includes(q)
-    );
-  }, [movePlan, searchQuery]);
-
-  const selectedMoves = useMemo(() => movePlan.filter((m) => m.selected), [movePlan]);
-
-  const folderDistribution = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const m of selectedMoves) {
-      counts.set(m.targetFolderPath, (counts.get(m.targetFolderPath) || 0) + 1);
-    }
-    return Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
-  }, [selectedMoves]);
-
-  const toggleAllVisible = (checked: boolean) => {
-    const visibleIds = new Set(filteredPlan.map((m) => m.fileId));
-    setMovePlan((prev) =>
-      prev.map((m) => (visibleIds.has(m.fileId) ? { ...m, selected: checked } : m))
-    );
-  };
-
-  const handleExportScript = () => {
-    if (selectedMoves.length === 0) {
-      onToast('error', 'Select at least one file to include in the script.');
-      return;
-    }
-    const labelRoot =
-      placementMode === 'match_existing'
-        ? 'My Drive Folders'
-        : rootFolderName.trim() || 'Organized Teaching Archive';
-    const code = generateDriveOrganizerAppsScript(
-      labelRoot,
-      movePlan,
-      STRATEGY_LABELS[strategy]
-    );
-    onOpenScript({
-      title: `Drive Organizer — ${selectedMoves.length} Loose Files`,
-      category: 'drive',
-      summary: `${selectedMoves.length} files across ${folderDistribution.length} folders · Zero deletions · Includes undoOrganization() rollback function.`,
-      code,
-    });
-  };
-
-  const handleExecuteMovePlan = () => {
+  const handleScanDrive = async () => {
     if (!accessToken) {
       onRequestSignIn();
       return;
     }
-    const hasManualOnly = selectedMoves.some((m) => m.fileId.startsWith('manual_'));
-    if (hasManualOnly) {
+    setIsScanning(true);
+    setScanError(null);
+    try {
+      const scanned = await listDriveFilesInFolder(
+        accessToken,
+        selectedFolderId,
+        selectedFolderId === 'root' ? 'My Drive' : selectedFolderName
+      );
+      setFiles(scanned);
+      regeneratePlan(scanned);
       onToast(
         'info',
-        'Manual list detected',
-        'Export the Apps Script (.gs) to organize files by filename, or scan your live Google Drive above to execute directly.'
+        `Found ${scanned.length} loose file${scanned.length === 1 ? '' : 's'}`,
+        scanned.length > 0
+          ? 'Review proposed folders below—nothing has been moved yet.'
+          : 'This folder already has no loose files to organize.'
       );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to scan Google Drive.';
+      setScanError(msg);
+      onToast('error', 'Drive scan failed', msg);
+    } finally {
+      setIsScanning(false);
+    }
+  };
+
+  // Recompute plan automatically whenever strategy/prefix/rules change after files are scanned
+  useEffect(() => {
+    if (files.length > 0) {
+      regeneratePlan(files, strategy, useRootPrefix, rootFolderName, rules);
+    }
+  }, [strategy, useRootPrefix, rootFolderName, rules]);
+
+  const filteredPlan = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
+    if (!q) return plan;
+    return plan.filter(
+      (item) =>
+        item.fileName.toLowerCase().includes(q) ||
+        item.targetFolderPath.toLowerCase().includes(q) ||
+        item.reason.toLowerCase().includes(q)
+    );
+  }, [plan, searchTerm]);
+
+  const selectedCount = plan.filter((m) => m.selected).length;
+  const uniqueDestinations = new Set(
+    plan.filter((m) => m.selected).map((m) => m.targetFolderPath)
+  ).size;
+
+  const handleToggleAllVisible = (checked: boolean) => {
+    const visibleIds = new Set(filteredPlan.map((m) => m.fileId));
+    setPlan((prev) =>
+      prev.map((item) =>
+        visibleIds.has(item.fileId) ? { ...item, selected: checked } : item
+      )
+    );
+  };
+
+  const handleApplyMoves = () => {
+    if (!accessToken) {
+      onRequestSignIn();
       return;
     }
-    if (selectedMoves.length === 0) {
-      onToast('error', 'Select at least one file to move.');
+    if (selectedCount === 0) {
+      onToast('error', 'Select at least one file to organize.');
       return;
     }
-
-    const previewLines = folderDistribution
-      .slice(0, 8)
-      .map(([path, count]) => `${path} (${count} ${count === 1 ? 'file' : 'files'})`);
-    if (folderDistribution.length > 8) {
-      previewLines.push(`...and ${folderDistribution.length - 8} more folder(s)`);
-    }
-
-    const runLabel =
-      placementMode === 'match_existing' && selectedFolderId === 'root'
-        ? 'Loose Files Sweep (My Drive)'
-        : rootFolderName.trim() || 'Organized Teaching Archive';
 
     onRequestConfirm({
-      title: `Organize all ${selectedMoves.length} loose files into ${folderDistribution.length} folders?`,
-      description: `Chalkline will move ${selectedMoves.length} selected file(s) out of "${selectedFolderName}" into their organized folders.`,
-      details: previewLines,
+      title: `Move ${selectedCount} file${selectedCount === 1 ? '' : 's'} in Google Drive?`,
+      description: `Files will be organized into ${uniqueDestinations} folder${uniqueDestinations === 1 ? '' : 's'} using "${STRATEGY_META[strategy].label}".`,
+      details: [
+        `${selectedCount} selected file${selectedCount === 1 ? '' : 's'} will be moved into their previewed destination folders`,
+        'Zero files are deleted, renamed, or moved to Trash',
+        'A complete rollback manifest is saved locally so you can undo this run in one click',
+      ],
       safetyNote:
-        'Non-destructive guarantee: 0 files will be deleted or trashed. Every move is recorded in your Undo Log so you can restore all files to their exact previous folders in one click.',
-      confirmLabel: `Organize ${selectedMoves.length} Files`,
+        'Non-destructive guarantee: Chalkline only updates folder parents and never deletes or modifies file contents.',
+      confirmLabel: `Apply ${selectedCount} Move${selectedCount === 1 ? '' : 's'}`,
       onConfirm: async () => {
         try {
-          const { undoRun, failedItems } = await executeDriveMovePlan(
+          const { run, skippedCount } = await executeDriveMovePlan(
             accessToken,
-            runLabel,
-            selectedFolderId,
-            STRATEGY_LABELS[strategy],
-            selectedMoves,
-            (done, total, currentFile) =>
-              setProgress({ done, total, label: `Moving ${currentFile}` })
+            plan,
+            STRATEGY_META[strategy].label,
+            (done, total, currentName) => {
+              setProgressNote(`Organizing ${done} of ${total}: ${currentName}`);
+            }
           );
-
-          setProgress(null);
-
-          if (undoRun.moves.length > 0) {
-            onRecordUndoRun(undoRun);
+          if (run.movedCount > 0) {
+            onRecordUndoRun(run);
+            const movedIds = new Set(run.moves.map((m) => m.fileId));
+            setFiles((prev) => prev.filter((f) => !movedIds.has(f.id)));
+            setPlan((prev) => prev.filter((p) => !movedIds.has(p.fileId)));
           }
-
-          if (failedItems.length > 0) {
+          if (skippedCount > 0 && run.movedCount > 0) {
             onToast(
               'info',
-              `Organized ${undoRun.moves.length} files (${failedItems.length} skipped)`,
-              'Check the Undo Log to review or revert completed moves.'
+              `Organized ${run.movedCount} file${run.movedCount === 1 ? '' : 's'} (${skippedCount} skipped)`,
+              'Undo log saved for every moved file. Re-scan to retry any skipped items.'
+            );
+          } else if (skippedCount > 0 && run.movedCount === 0) {
+            onToast(
+              'error',
+              `Could not move ${skippedCount} file${skippedCount === 1 ? '' : 's'}`,
+              'Check file permissions or sign in again and retry.'
             );
           } else {
             onToast(
               'success',
-              `Safely organized all ${undoRun.moves.length} loose files`,
-              'A full rollback record has been saved to your Undo Log.'
+              `Organized ${run.movedCount} file${run.movedCount === 1 ? '' : 's'}`,
+              'Undo log recorded below if you ever want to revert.'
             );
           }
-
-          setActiveTab('undo');
-          await loadFoldersAndFiles(selectedFolderId);
         } catch (err) {
-          setProgress(null);
-          onToast(
-            'error',
-            'Drive organization failed',
-            err instanceof Error ? err.message : 'Unable to move files.'
-          );
+          const msg = err instanceof Error ? err.message : 'Google Drive move failed.';
+          onToast('error', 'Could not apply Drive moves', msg);
           throw err;
+        } finally {
+          setProgressNote(null);
         }
       },
     });
   };
 
-  const handleConfirmUndoRun = (run: DriveUndoRun) => {
+  const handleUndoRun = (run: DriveUndoRun) => {
     if (!accessToken) {
       onRequestSignIn();
       return;
     }
 
     onRequestConfirm({
-      title: `Undo "${run.rootFolderName}" organization run?`,
-      description: `This will move all ${run.moves.length} recorded file(s) back to their exact original parent folders.`,
-      details: run.moves
-        .slice(0, 7)
-        .map((m) => `${m.fileName} → back to ${m.fromFolderName}`),
-      safetyNote:
-        'No files or folders will be deleted. Each file is returned to its recorded pre-move folder.',
-      confirmLabel: `Restore ${run.moves.length} Files`,
+      title: `Undo organization run (${run.movedCount} files)?`,
+      description: `This will restore all ${run.movedCount} file${run.movedCount === 1 ? '' : 's'} from "${run.strategyLabel}" back to their original folders.`,
+      details: [
+        `Original run date: ${new Date(run.timestamp).toLocaleString()}`,
+        'Every file is moved back to its recorded previous folder parent',
+        'No files are deleted or altered',
+      ],
+      safetyNote: 'Your file contents remain completely untouched.',
+      confirmLabel: 'Restore Original Folders',
       onConfirm: async () => {
         try {
-          const { restoredCount, failedItems } = await undoDriveRun(
-            accessToken,
-            run,
-            (done, total, currentFile) =>
-              setProgress({ done, total, label: `Restoring ${currentFile}` })
-          );
-          setProgress(null);
+          const count = await revertDriveUndoRun(accessToken, run, (done, total, name) => {
+            setProgressNote(`Restoring ${done} of ${total}: ${name}`);
+          });
           onMarkRunReverted(run.runId);
           onToast(
-            failedItems.length > 0 ? 'info' : 'success',
-            `Restored ${restoredCount} of ${run.moves.length} files`,
-            failedItems.length > 0
-              ? `${failedItems.length} file(s) could not be restored because permissions or locations changed.`
-              : 'All files are back in their original Google Drive folders.'
+            'success',
+            `Restored ${count} file${count === 1 ? '' : 's'}`,
+            'All files from that run are back in their original folders.'
           );
         } catch (err) {
-          setProgress(null);
-          onToast(
-            'error',
-            'Undo failed',
-            err instanceof Error ? err.message : 'Could not restore files.'
-          );
+          const msg = err instanceof Error ? err.message : 'Could not revert Drive run.';
+          onToast('error', 'Undo failed', msg);
           throw err;
+        } finally {
+          setProgressNote(null);
         }
       },
     });
   };
 
-  const appliedRunsCount = undoRuns.filter((r) => r.status === 'applied').length;
+  const handleExportDriveScript = () => {
+    if (selectedCount > 0) {
+      const code = generateDriveMoveAppsScript(plan);
+      onOpenScript({
+        title: `Drive Organizer (${selectedCount} Reviewed Files)`,
+        category: 'drive',
+        summary: `Applies your ${selectedCount} reviewed folder moves and automatically creates a Google Sheet Undo Log.`,
+        code,
+      });
+    } else {
+      const code = generateStandaloneDriveRulesScript({
+        strategy,
+        rootFolderName,
+        useRootPrefix,
+        rules,
+      });
+      onOpenScript({
+        title: `Standalone Drive Organizer (${STRATEGY_META[strategy].label})`,
+        category: 'drive',
+        summary:
+          'Runs inside your own Google Apps Script account with zero sign-in here. Includes previewOrganization() dry-run and automatic Undo Sheet.',
+        code,
+      });
+    }
+  };
+
+  const showRuleEditor = strategy === 'subject_keywords' || strategy === 'custom_rules';
 
   return (
-    <div className="mx-auto max-w-6xl space-y-8">
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#E4DDD0] pb-5">
+    <div className="mx-auto max-w-5xl space-y-7">
+      {/* Header */}
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#E2E8F0] pb-5">
         <div>
-          <p className="text-xs font-medium text-[#5A6570]">
-            Full Loose-File Sweep · Zero Deletions · Full Rollback Log
+          <p className="text-xs font-medium text-[#64748B]">
+            Non-Destructive Rule Engine · Preview Every Move · Built-In Undo Log
           </p>
-          <h1 className="mt-1 font-editorial text-3xl font-semibold text-[#1C242B]">
+          <h1 className="mt-1 text-2xl font-bold tracking-tight text-[#0F172A]">
             Google Drive Organizer
           </h1>
         </div>
 
-        <div className="flex items-center gap-1 rounded-lg bg-[#F2EDE4] p-1">
+        <div className="flex flex-wrap items-center gap-2.5">
           <button
             type="button"
-            onClick={() => setActiveTab('organize')}
-            className={`rounded-md px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-              activeTab === 'organize'
-                ? 'bg-white text-[#1C242B] shadow-xs'
-                : 'text-[#5A6570] hover:text-[#1C242B]'
-            }`}
+            onClick={handleExportDriveScript}
+            className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-4 text-xs font-semibold text-[#0F172A] transition-colors hover:bg-[#F8FAFC] whitespace-nowrap shrink-0"
           >
-            Sweep &amp; Organize
+            <Code2 className="h-4 w-4 text-[#1E5641]" />
+            <span>
+              {selectedCount > 0 ? 'Export Plan as Script (.gs)' : 'Export Standalone Script (.gs)'}
+            </span>
           </button>
           <button
             type="button"
-            onClick={() => setActiveTab('undo')}
-            className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-              activeTab === 'undo'
-                ? 'bg-white text-[#1C242B] shadow-xs'
-                : 'text-[#5A6570] hover:text-[#1C242B]'
-            }`}
+            disabled={isScanning}
+            onClick={() => void handleScanDrive()}
+            className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-[#1E5641] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#164232] disabled:opacity-60 whitespace-nowrap shrink-0"
           >
-            <RotateCcw className="h-3.5 w-3.5" />
-            <span>Undo Log ({appliedRunsCount})</span>
+            {isScanning ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <RefreshCw className="h-3.5 w-3.5" />
+            )}
+            <span>{accessToken ? 'Scan Loose Files' : 'Sign in & Scan Drive'}</span>
           </button>
         </div>
       </div>
 
-      {progress && (
-        <div className="rounded-xl border border-[#C6DFD1] bg-[#EBF3EF] px-5 py-4">
-          <div className="flex items-center justify-between text-xs font-semibold text-[#235342]">
-            <span className="inline-flex items-center gap-2">
-              <Loader2 className="h-4 w-4 animate-spin" />
-              <span>{progress.label}</span>
-            </span>
-            <span className="font-mono tabular-nums">
-              {progress.done} / {progress.total}
-            </span>
-          </div>
-          <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-white">
-            <div
-              className="h-full bg-[#2D6A54] transition-all duration-150"
-              style={{
-                width: `${Math.round((progress.done / Math.max(1, progress.total)) * 100)}%`,
-              }}
-            />
-          </div>
+      {progressNote && (
+        <div className="flex items-center gap-3 rounded-xl border border-[#CBE4D7] bg-[#EFF7F3] px-5 py-3.5 text-sm text-[#164232]">
+          <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
+          <span className="truncate font-medium">{progressNote}</span>
         </div>
       )}
 
-      {activeTab === 'organize' ? (
-        <div className="space-y-6">
-          <div className="flex items-start gap-3 rounded-xl border border-[#D4E5DC] bg-[#EBF3EF]/70 px-5 py-3.5 text-xs leading-relaxed text-[#235342]">
-            <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" />
-            <p>
-              <span className="font-semibold">Complete non-destructive sweep:</span> Chalkline
-              paginates through every loose file in your Drive root (or selected folder), sorts
-              them into logical folders without deleting anything, and records every move in
-              your Undo Log.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-            {/* Source Folder Scanner */}
-            <div className="rounded-xl border border-[#E4DDD0] bg-white p-6 lg:col-span-6">
-              <div className="flex items-center justify-between border-b border-[#E4DDD0] pb-4">
-                <h2 className="font-editorial text-lg font-semibold text-[#1C242B]">
-                  1. Scan All Loose Files
-                </h2>
-                {accessToken && (
-                  <button
-                    type="button"
-                    onClick={() => void loadFoldersAndFiles(selectedFolderId)}
-                    disabled={isLoadingDrive}
-                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#2D6A54] hover:underline whitespace-nowrap shrink-0"
-                  >
-                    <RefreshCw className={`h-3.5 w-3.5 ${isLoadingDrive ? 'animate-spin' : ''}`} />
-                    <span>Rescan All</span>
-                  </button>
-                )}
-              </div>
-
-              {accessToken ? (
-                <div className="mt-4 space-y-4">
-                  <div>
-                    <label
-                      htmlFor="drive-folder-select"
-                      className="block text-xs font-semibold text-[#1C242B]"
-                    >
-                      Location to Sweep
-                    </label>
-                    <select
-                      id="drive-folder-select"
-                      value={selectedFolderId}
-                      onChange={(e) => handleFolderChange(e.target.value)}
-                      className="mt-1.5 h-10 w-full rounded-lg border border-[#D7CFC1] bg-[#FAF8F4] px-3 text-sm text-[#1C242B] focus:border-[#2D6A54] focus:bg-white focus:outline-none"
-                    >
-                      <option value="root">My Drive (All Loose Root Files)</option>
-                      {folders.map((folder) => (
-                        <option key={folder.id} value={folder.id}>
-                          {folder.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  {isLoadingDrive ? (
-                    <div className="rounded-lg border border-[#E4DDD0] bg-[#FAF8F4] p-5 text-center">
-                      <Loader2 className="mx-auto h-5 w-5 animate-spin text-[#2D6A54]" />
-                      <p className="mt-2 text-xs font-semibold text-[#1C242B]">
-                        Scanning all pages of loose files...
-                      </p>
-                      <p className="mt-0.5 font-mono text-xs text-[#5A6570] tabular-nums">
-                        {scanFoundCount} loose files found so far
-                      </p>
-                    </div>
-                  ) : (
-                    <div className="rounded-lg border border-[#E4DDD0] bg-[#FAF8F4] p-4">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-semibold text-[#1C242B]">
-                          Loose Files Ready to Organize
-                        </span>
-                        <span className="font-mono text-xs font-semibold text-[#2D6A54] tabular-nums">
-                          {movableFiles.length} loose files
-                        </span>
-                      </div>
-                      {readOnlyCount > 0 && (
-                        <p className="mt-1 text-[11px] text-[#5A6570]">
-                          {readOnlyCount} read-only shared item(s) cannot be moved by Drive
-                          permissions and will remain untouched.
-                        </p>
-                      )}
-                      {movableFiles.length === 0 ? (
-                        <p className="mt-2 text-xs text-[#5A6570]">
-                          Zero loose files remaining here! Your folder is completely tidy, or
-                          pick another folder above.
-                        </p>
-                      ) : (
-                        <ul className="mt-2.5 max-h-40 space-y-1.5 overflow-y-auto text-xs text-[#5A6570]">
-                          {movableFiles.slice(0, 15).map((f) => (
-                            <li key={f.id} className="flex items-center justify-between gap-2">
-                              <span className="truncate text-[#1C242B]">{f.name}</span>
-                              <span className="shrink-0 text-[11px] text-[#5A6570]">
-                                {friendlyMime(f.mimeType)}
-                              </span>
-                            </li>
-                          ))}
-                          {movableFiles.length > 15 && (
-                            <li className="pt-1 font-mono text-[11px] font-medium text-[#2D6A54] tabular-nums">
-                              + {movableFiles.length - 15} more loose files included in full sweep
-                            </li>
-                          )}
-                        </ul>
-                      )}
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <div className="mt-4 space-y-4">
-                  <div className="flex items-center justify-between gap-3 rounded-lg border border-[#E4DDD0] bg-[#FAF8F4] p-4">
-                    <div>
-                      <p className="text-sm font-semibold text-[#1C242B]">
-                        Connect Google Drive to sweep all loose files
-                      </p>
-                      <p className="mt-0.5 text-xs text-[#5A6570]">
-                        Or paste filenames below to generate a standalone `.gs` organizer script.
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={onRequestSignIn}
-                      className="h-9 rounded-lg bg-[#2D6A54] px-3.5 text-xs font-semibold text-white hover:bg-[#235342] whitespace-nowrap shrink-0"
-                    >
-                      Sign in
-                    </button>
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="manual-files"
-                      className="block text-xs font-semibold text-[#1C242B]"
-                    >
-                      Script-Only Mode: Paste Drive Filenames (one per line)
-                    </label>
-                    <textarea
-                      id="manual-files"
-                      rows={4}
-                      value={manualInput}
-                      onChange={(e) => setManualInput(e.target.value)}
-                      placeholder={'Unit 1 Cell Biology Slides.pptx\nUnit 1 Mitosis Lab Rubric.docx\nFall Midterm Review Guide.pdf\nChapter 3 Vocabulary Quiz'}
-                      className="mt-1.5 w-full rounded-lg border border-[#D7CFC1] bg-[#FAF8F4] p-3 font-mono text-xs text-[#1C242B] placeholder:text-[#8A949E] focus:border-[#2D6A54] focus:bg-white focus:outline-none"
-                    />
-                    <div className="mt-2 flex items-center justify-between">
-                      <span className="font-mono text-xs text-[#5A6570] tabular-nums">
-                        {scannedFiles.length > 0
-                          ? `${scannedFiles.length} items loaded`
-                          : 'Zero files loaded'}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={handleLoadManualInventory}
-                        className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[#D7CFC1] bg-white px-3 text-xs font-semibold text-[#1C242B] hover:bg-[#F2EDE4]"
-                      >
-                        <Plus className="h-3.5 w-3.5 text-[#2D6A54]" />
-                        <span>Load List</span>
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* Strategy & Placement Mode */}
-            <div className="flex flex-col justify-between rounded-xl border border-[#E4DDD0] bg-white p-6 lg:col-span-6">
-              <div className="space-y-4">
-                <div className="border-b border-[#E4DDD0] pb-4">
-                  <h2 className="font-editorial text-lg font-semibold text-[#1C242B]">
-                    2. Folder Structure &amp; Rules
-                  </h2>
-                </div>
-
-                <div>
-                  <span className="block text-xs font-semibold text-[#1C242B]">
-                    Folder Placement
-                  </span>
-                  <div className="mt-1.5 grid grid-cols-2 gap-1.5 rounded-lg bg-[#F2EDE4] p-1">
-                    <button
-                      type="button"
-                      onClick={() => setPlacementMode('match_existing')}
-                      className={`rounded-md px-3 py-2 text-xs font-semibold transition-colors ${
-                        placementMode === 'match_existing'
-                          ? 'bg-white text-[#1C242B] shadow-xs'
-                          : 'text-[#5A6570] hover:text-[#1C242B]'
-                      }`}
-                    >
-                      Match Existing Drive Folders
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setPlacementMode('new_archive')}
-                      className={`rounded-md px-3 py-2 text-xs font-semibold transition-colors ${
-                        placementMode === 'new_archive'
-                          ? 'bg-white text-[#1C242B] shadow-xs'
-                          : 'text-[#5A6570] hover:text-[#1C242B]'
-                      }`}
-                    >
-                      Single Archive Folder
-                    </button>
-                  </div>
-                  <p className="mt-1 text-[11px] text-[#5A6570]">
-                    {placementMode === 'match_existing'
-                      ? `Sorts loose files into your ${topLevelFolders.length} existing top-level folders where they fit, and creates clean new subject folders for the rest.`
-                      : 'Places all organized subfolders neatly inside one new master folder.'}
-                  </p>
-                </div>
-
-                {placementMode === 'new_archive' && (
-                  <div>
-                    <label
-                      htmlFor="root-folder-name"
-                      className="block text-xs font-semibold text-[#1C242B]"
-                    >
-                      Master Archive Folder Name
-                    </label>
-                    <input
-                      id="root-folder-name"
-                      type="text"
-                      value={rootFolderName}
-                      onChange={(e) => setRootFolderName(e.target.value)}
-                      placeholder="Organized Teaching Archive"
-                      className="mt-1 h-9 w-full rounded-lg border border-[#D7CFC1] bg-[#FAF8F4] px-3 text-sm text-[#1C242B] focus:border-[#2D6A54] focus:bg-white focus:outline-none"
-                    />
-                  </div>
-                )}
-
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  {(Object.keys(STRATEGY_LABELS) as DriveStrategy[]).map((key) => {
-                    const active = strategy === key;
-                    return (
-                      <button
-                        key={key}
-                        type="button"
-                        onClick={() => setStrategy(key)}
-                        className={`rounded-lg border px-3.5 py-2.5 text-left text-xs font-semibold transition-colors ${
-                          active
-                            ? 'border-[#2D6A54] bg-[#EBF3EF] text-[#235342]'
-                            : 'border-[#E4DDD0] bg-[#FAF8F4] text-[#1C242B] hover:border-[#CFC6B6]'
-                        }`}
-                      >
-                        {STRATEGY_LABELS[key]}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {strategy === 'custom' && (
-                  <div>
-                    <label
-                      htmlFor="custom-drive-rules"
-                      className="block text-xs font-semibold text-[#1C242B]"
-                    >
-                      Describe Your Folder Rules
-                    </label>
-                    <input
-                      id="custom-drive-rules"
-                      type="text"
-                      value={customRules}
-                      onChange={(e) => setCustomRules(e.target.value)}
-                      placeholder="e.g., Group into Lesson Plans, Labs, Quizzes, and Admin"
-                      className="mt-1 h-9 w-full rounded-lg border border-[#D7CFC1] bg-[#FAF8F4] px-3 text-sm text-[#1C242B] focus:border-[#2D6A54] focus:bg-white focus:outline-none"
-                    />
-                  </div>
-                )}
-              </div>
-
-              <div className="mt-6 space-y-3 border-t border-[#E4DDD0] pt-4">
-                {planError && (
-                  <div
-                    role="alert"
-                    className="flex items-start gap-2 rounded-lg border border-[#EBCBCB] bg-[#FDF5F5] px-3 py-2.5 text-xs text-[#992626]"
-                  >
-                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                    <span>{planError}</span>
-                  </div>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => void handleGeneratePlan()}
-                  disabled={isPlanning || movableFiles.length === 0}
-                  className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-[#2D6A54] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#235342] disabled:opacity-50"
-                >
-                  {isPlanning ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <FolderTree className="h-4 w-4" />
-                  )}
-                  <span>
-                    {isPlanning
-                      ? `Organizing ${movableFiles.length} loose files...`
-                      : `Preview Plan for All ${movableFiles.length} Loose Files`}
-                  </span>
-                </button>
-              </div>
-            </div>
-          </div>
-
-          {/* Dry-Run Move Preview Table */}
-          {movePlan.length > 0 && (
-            <section className="rounded-xl border border-[#E4DDD0] bg-white">
-              <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#E4DDD0] px-6 py-4">
-                <div>
-                  <h2 className="font-editorial text-lg font-semibold text-[#1C242B]">
-                    3. Dry-Run Move Preview
-                  </h2>
-                  <p className="mt-0.5 text-xs text-[#5A6570]">
-                    <span className="font-mono tabular-nums">{selectedMoves.length}</span> of{' '}
-                    <span className="font-mono tabular-nums">{movePlan.length}</span> loose
-                    files selected ·{' '}
-                    <span className="font-mono tabular-nums">
-                      {folderDistribution.length}
-                    </span>{' '}
-                    folders · 0 deletions
-                  </p>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <div className="relative">
-                    <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-[#5A6570]" />
-                    <input
-                      type="text"
-                      value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
-                      placeholder="Filter files or folders..."
-                      className="h-9 w-52 rounded-lg border border-[#D7CFC1] bg-[#FAF8F4] pl-8 pr-3 text-xs text-[#1C242B] focus:border-[#2D6A54] focus:bg-white focus:outline-none"
-                    />
-                  </div>
-                  <button
-                    type="button"
-                    onClick={handleExportScript}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#D7CFC1] bg-white px-3.5 text-xs font-semibold text-[#1C242B] hover:bg-[#F2EDE4] whitespace-nowrap shrink-0"
-                  >
-                    <Code2 className="h-3.5 w-3.5 text-[#2D6A54]" />
-                    <span>Export Script (.gs)</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleExecuteMovePlan}
-                    disabled={selectedMoves.length === 0}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#2D6A54] px-4 text-xs font-semibold text-white hover:bg-[#235342] disabled:opacity-50 whitespace-nowrap shrink-0"
-                  >
-                    <Play className="h-3.5 w-3.5" />
-                    <span>
-                      {accessToken
-                        ? `Move All ${selectedMoves.length} Files`
-                        : 'Sign in to Apply'}
-                    </span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Clean Folder Distribution Summary */}
-              {folderDistribution.length > 0 && (
-                <div className="border-b border-[#E4DDD0] bg-[#FAF8F4] px-6 py-3">
-                  <p className="text-[11px] font-semibold text-[#5A6570]">
-                    Proposed Folder Breakdown (click any folder to filter):
-                  </p>
-                  <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1.5 text-xs">
-                    {folderDistribution.slice(0, 12).map(([folderPath, count]) => (
-                      <button
-                        key={folderPath}
-                        type="button"
-                        onClick={() =>
-                          setSearchQuery(searchQuery === folderPath ? '' : folderPath)
-                        }
-                        className={`inline-flex items-center gap-1.5 transition-colors hover:text-[#2D6A54] ${
-                          searchQuery === folderPath
-                            ? 'font-semibold text-[#2D6A54] underline'
-                            : 'text-[#1C242B]'
-                        }`}
-                      >
-                        <span>{folderPath}</span>
-                        <span className="font-mono text-[11px] text-[#5A6570] tabular-nums">
-                          ({count})
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              <div className="max-h-[540px] overflow-auto">
-                <table className="w-full border-collapse text-left text-sm">
-                  <thead className="sticky top-0 z-10 bg-[#FAF8F4]">
-                    <tr className="border-b border-[#E4DDD0] text-xs font-semibold text-[#5A6570]">
-                      <th className="w-10 px-4 py-3">
-                        <input
-                          type="checkbox"
-                          checked={
-                            filteredPlan.length > 0 &&
-                            filteredPlan.every((m) => m.selected)
-                          }
-                          onChange={(e) => toggleAllVisible(e.target.checked)}
-                          aria-label="Select all visible files"
-                          className="h-4 w-4 rounded accent-[#2D6A54]"
-                        />
-                      </th>
-                      <th className="px-4 py-3">File Name</th>
-                      <th className="px-4 py-3">Proposed Target Folder (Editable)</th>
-                      <th className="px-4 py-3">Reason</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#E4DDD0]">
-                    {filteredPlan.map((item) => (
-                      <tr
-                        key={item.fileId}
-                        className={`transition-colors hover:bg-[#FAF8F4] ${
-                          item.selected ? '' : 'opacity-50'
-                        }`}
-                      >
-                        <td className="px-4 py-2.5">
-                          <input
-                            type="checkbox"
-                            checked={item.selected}
-                            onChange={(e) =>
-                              setMovePlan((prev) =>
-                                prev.map((m) =>
-                                  m.fileId === item.fileId
-                                    ? { ...m, selected: e.target.checked }
-                                    : m
-                                )
-                              )
-                            }
-                            aria-label={`Select ${item.fileName}`}
-                            className="h-4 w-4 rounded accent-[#2D6A54]"
-                          />
-                        </td>
-                        <td className="max-w-[260px] px-4 py-2.5">
-                          <p className="truncate font-medium text-[#1C242B]">
-                            {item.fileName}
-                          </p>
-                          <p className="text-[11px] text-[#5A6570]">
-                            {friendlyMime(item.mimeType)}
-                          </p>
-                        </td>
-                        <td className="min-w-[280px] px-4 py-2.5">
-                          <div className="flex items-center gap-2">
-                            <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[#2D6A54]" />
-                            <input
-                              type="text"
-                              value={item.targetFolderPath}
-                              onChange={(e) =>
-                                setMovePlan((prev) =>
-                                  prev.map((m) =>
-                                    m.fileId === item.fileId
-                                      ? { ...m, targetFolderPath: e.target.value }
-                                      : m
-                                  )
-                                )
-                              }
-                              className="h-8 w-full rounded-md border border-[#E4DDD0] bg-white px-2.5 text-xs font-medium text-[#1C242B] focus:border-[#2D6A54] focus:outline-none"
-                            />
-                          </div>
-                        </td>
-                        <td className="px-4 py-2.5 text-xs text-[#5A6570]">
-                          {item.reason}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </section>
-          )}
+      {scanError && (
+        <div
+          role="alert"
+          className="flex items-start gap-2.5 rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-4 py-3 text-xs text-[#B91C1C]"
+        >
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>{scanError}</span>
         </div>
-      ) : (
-        /* Undo Log Tab */
-        <section className="space-y-4">
-          {undoRuns.length === 0 ? (
-            <div className="rounded-xl border border-[#E4DDD0] bg-white px-6 py-12 text-center">
-              <FolderOpen className="mx-auto h-7 w-7 text-[#2D6A54]" />
-              <h2 className="mt-3 font-editorial text-lg font-semibold text-[#1C242B]">
-                No Drive organization runs recorded yet
-              </h2>
-              <p className="mx-auto mt-1 max-w-md text-sm text-[#5A6570]">
-                Whenever you apply a Drive organization plan, every moved file&apos;s exact
-                original folder is saved here so you can undo the entire run in one click.
+      )}
+
+      {/* Configuration Row */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        <div className="space-y-4 rounded-xl border border-[#E2E8F0] bg-white p-6 lg:col-span-5">
+          <h2 className="text-base font-semibold text-[#0F172A]">
+            1. Folder &amp; Strategy
+          </h2>
+
+          <div>
+            <label htmlFor="drive-source-folder" className="block text-xs font-semibold text-[#334155]">
+              Source Folder to Scan
+            </label>
+            <select
+              id="drive-source-folder"
+              value={selectedFolderId}
+              onChange={(e) => {
+                setSelectedFolderId(e.target.value);
+                setFiles([]);
+                setPlan([]);
+                setScanError(null);
+              }}
+              disabled={!accessToken}
+              className="mt-1.5 h-10 w-full rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-3 text-sm text-[#0F172A] focus:border-[#1E5641] focus:bg-white focus:outline-none disabled:opacity-60"
+            >
+              <option value="root">My Drive (Loose Root Files)</option>
+              {folders.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.name}
+                </option>
+              ))}
+            </select>
+            {!accessToken && (
+              <p className="mt-1.5 text-[11px] text-[#64748B]">
+                Sign in with Google to scan folders directly, or configure rules and click Export Standalone Script (.gs).
               </p>
-              <button
-                type="button"
-                onClick={() => setActiveTab('organize')}
-                className="mt-5 inline-flex h-10 items-center gap-2 rounded-lg bg-[#2D6A54] px-4 text-xs font-semibold text-white hover:bg-[#235342]"
-              >
-                <span>Sweep Loose Files Now</span>
-              </button>
-            </div>
-          ) : (
-            <div className="space-y-4">
-              {undoRuns.map((run) => {
-                const isReverted = run.status === 'reverted';
+            )}
+          </div>
+
+          <div>
+            <span className="block text-xs font-semibold text-[#334155]">
+              Organization Strategy
+            </span>
+            <div className="mt-2 grid grid-cols-2 gap-2">
+              {(Object.keys(STRATEGY_META) as DriveStrategy[]).map((key) => {
+                const active = strategy === key;
                 return (
-                  <div
-                    key={run.runId}
-                    className="rounded-xl border border-[#E4DDD0] bg-white p-6"
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setStrategy(key)}
+                    className={`rounded-lg border px-3 py-2 text-left text-xs font-semibold transition-colors ${
+                      active
+                        ? 'border-[#1E5641] bg-[#EFF7F3] text-[#164232]'
+                        : 'border-[#E2E8F0] bg-[#F8FAFC] text-[#475569] hover:text-[#0F172A]'
+                    }`}
                   >
-                    <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#E4DDD0] pb-4">
-                      <div>
-                        <p className="text-xs font-medium text-[#5A6570]">
-                          <span className="font-mono tabular-nums">
-                            {new Date(run.createdAt).toLocaleString()}
-                          </span>{' '}
-                          · {run.strategyLabel} ·{' '}
-                          <span
-                            className={
-                              isReverted
-                                ? 'font-semibold text-[#5A6570]'
-                                : 'font-semibold text-[#1F7A4C]'
-                            }
-                          >
-                            {isReverted ? 'Reverted' : 'Active (Reversible)'}
-                          </span>
-                        </p>
-                        <h3 className="mt-1 font-editorial text-lg font-semibold text-[#1C242B]">
-                          {run.rootFolderName}
-                        </h3>
-                      </div>
-
-                      {!isReverted ? (
-                        <button
-                          type="button"
-                          onClick={() => handleConfirmUndoRun(run)}
-                          className="inline-flex h-9 items-center gap-2 rounded-lg border border-[#D7CFC1] bg-[#FAF8F4] px-3.5 text-xs font-semibold text-[#1C242B] transition-colors hover:border-[#2D6A54] hover:bg-white whitespace-nowrap shrink-0"
-                        >
-                          <RotateCcw className="h-3.5 w-3.5 text-[#2D6A54]" />
-                          <span>Undo All {run.moves.length} Moves</span>
-                        </button>
-                      ) : (
-                        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#5A6570]">
-                          <Check className="h-4 w-4 text-[#1F7A4C]" />
-                          <span>
-                            Restored{' '}
-                            {run.revertedAt
-                              ? new Date(run.revertedAt).toLocaleTimeString([], {
-                                  hour: '2-digit',
-                                  minute: '2-digit',
-                                })
-                              : ''}
-                          </span>
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="mt-3 max-h-48 divide-y divide-[#E4DDD0] overflow-y-auto text-xs">
-                      {run.moves.map((m, idx) => (
-                        <div
-                          key={`${m.fileId}_${idx}`}
-                          className="flex flex-wrap items-center justify-between gap-2 py-2"
-                        >
-                          <span className="font-medium text-[#1C242B]">{m.fileName}</span>
-                          <span className="text-[#5A6570]">
-                            {m.fromFolderName} → {m.toFolderPath}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
+                    {STRATEGY_META[key].label}
+                  </button>
                 );
               })}
             </div>
-          )}
-        </section>
-      )}
+            <p className="mt-2 text-xs leading-relaxed text-[#64748B]">
+              {STRATEGY_META[strategy].description}
+            </p>
+          </div>
+
+          <div className="space-y-2 border-t border-[#F1F5F9] pt-4">
+            <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-[#334155]">
+              <input
+                type="checkbox"
+                checked={useRootPrefix}
+                onChange={(e) => setUseRootPrefix(e.target.checked)}
+                className="h-3.5 w-3.5 rounded accent-[#1E5641]"
+              />
+              <span>Group inside a single parent archive folder</span>
+            </label>
+            {useRootPrefix && (
+              <input
+                type="text"
+                value={rootFolderName}
+                onChange={(e) => setRootFolderName(e.target.value)}
+                placeholder="Organized Teaching Files"
+                className="h-9 w-full rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-3 text-sm text-[#0F172A] focus:border-[#1E5641] focus:bg-white focus:outline-none"
+              />
+            )}
+          </div>
+        </div>
+
+        {/* Keyword Rules Editor (or Summary for non-keyword strategies) */}
+        <div className="flex flex-col justify-between rounded-xl border border-[#E2E8F0] bg-white p-6 lg:col-span-7">
+          <div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-semibold text-[#0F172A]">
+                2. {showRuleEditor ? 'Keyword Routing Rules' : 'Folder Mapping Preview'}
+              </h2>
+              {showRuleEditor && (
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setRules(DEFAULT_TEACHER_RULES)}
+                    className="text-xs font-medium text-[#64748B] hover:text-[#0F172A]"
+                  >
+                    Reset Defaults
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setRules((prev) => [
+                        ...prev,
+                        {
+                          id: `rule_${Date.now()}`,
+                          keywords: '',
+                          targetFolder: '',
+                        },
+                      ])
+                    }
+                    className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#CBD5E1] bg-white px-2.5 text-xs font-semibold text-[#0F172A] hover:bg-[#F8FAFC] whitespace-nowrap shrink-0"
+                  >
+                    <Plus className="h-3.5 w-3.5 text-[#1E5641]" />
+                    <span>Add Rule</span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {showRuleEditor ? (
+              <div className="mt-4 max-h-72 space-y-2 overflow-y-auto pr-1">
+                <div className="grid grid-cols-12 gap-2 px-1 text-[11px] font-semibold text-[#64748B]">
+                  <span className="col-span-6">If filename contains (comma-separated)</span>
+                  <span className="col-span-5">Move to folder</span>
+                  <span className="col-span-1" />
+                </div>
+                {rules.map((rule) => (
+                  <div key={rule.id} className="grid grid-cols-12 items-center gap-2">
+                    <input
+                      type="text"
+                      value={rule.keywords}
+                      onChange={(e) =>
+                        setRules((prev) =>
+                          prev.map((r) =>
+                            r.id === rule.id ? { ...r, keywords: e.target.value } : r
+                          )
+                        )
+                      }
+                      placeholder="e.g., quiz, exam, rubric"
+                      className="col-span-6 h-9 rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-2.5 text-xs text-[#0F172A] focus:border-[#1E5641] focus:bg-white focus:outline-none"
+                    />
+                    <input
+                      type="text"
+                      value={rule.targetFolder}
+                      onChange={(e) =>
+                        setRules((prev) =>
+                          prev.map((r) =>
+                            r.id === rule.id ? { ...r, targetFolder: e.target.value } : r
+                          )
+                        )
+                      }
+                      placeholder="Assessments"
+                      className="col-span-5 h-9 rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-2.5 text-xs text-[#0F172A] focus:border-[#1E5641] focus:bg-white focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setRules((prev) => prev.filter((r) => r.id !== rule.id))
+                      }
+                      aria-label="Delete rule"
+                      className="col-span-1 flex h-9 items-center justify-center rounded-md text-[#64748B] hover:bg-[#FEF2F2] hover:text-[#DC2626]"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            ) : strategy === 'file_type' ? (
+              <div className="mt-4 divide-y divide-[#F1F5F9] rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-4 py-1 text-xs">
+                {[
+                  ['Google Forms', '01 Quizzes & Google Forms'],
+                  ['Google Docs / Word / Text', '02 Documents & Worksheets'],
+                  ['Google Slides / PowerPoint', '03 Slide Decks'],
+                  ['Google Sheets / Excel / CSV', '04 Spreadsheets & Trackers'],
+                  ['PDF Files', '05 PDFs & Printable Handouts'],
+                  ['Images, Audio, Video', '06 Images & Classroom Media'],
+                ].map(([src, dest]) => (
+                  <div key={dest} className="flex items-center justify-between py-2.5">
+                    <span className="text-[#475569]">{src}</span>
+                    <span className="font-mono font-medium text-[#0F172A]">
+                      {useRootPrefix && rootFolderName.trim() ? `${rootFolderName.trim()}/` : ''}
+                      {dest}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="mt-4 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-4 text-xs leading-relaxed text-[#475569]">
+                <p className="font-semibold text-[#0F172A]">How Year &amp; Unit Grouping Works</p>
+                <p className="mt-1.5">
+                  Reads school years like <span className="font-mono">2025</span> or{' '}
+                  <span className="font-mono">2025-26</span> from each filename (falling back to the file&apos;s last modified year), and automatically creates clean subfolders when it sees terms (<span className="font-mono">Fall</span>, <span className="font-mono">Spring</span>, <span className="font-mono">Q1–Q4</span>) or units (<span className="font-mono">Unit 1</span>, <span className="font-mono">Chapter 4</span>).
+                </p>
+              </div>
+            )}
+          </div>
+
+          <p className="mt-4 border-t border-[#F1F5F9] pt-3 text-xs text-[#64748B]">
+            Rules run in top-to-bottom order locally in your browser. Zero files leave your Google Drive.
+          </p>
+        </div>
+      </div>
+
+      {/* Reviewed Move Preview Table */}
+      <section className="rounded-xl border border-[#E2E8F0] bg-white p-6">
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#E2E8F0] pb-4">
+          <div>
+            <h2 className="text-base font-semibold text-[#0F172A]">
+              3. Review Proposed Moves
+            </h2>
+            <p className="mt-0.5 font-mono text-xs text-[#64748B] tabular-nums">
+              {plan.length} scanned · {selectedCount} selected · {uniqueDestinations} destination folder{uniqueDestinations === 1 ? '' : 's'}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            {plan.length > 0 && (
+              <div className="relative">
+                <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-[#94A3B8]" />
+                <input
+                  type="text"
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  placeholder="Filter files..."
+                  className="h-9 w-48 rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] pr-3 pl-8 text-xs text-[#0F172A] focus:border-[#1E5641] focus:bg-white focus:outline-none"
+                />
+              </div>
+            )}
+
+            {selectedCount > 0 && (
+              <button
+                type="button"
+                onClick={handleApplyMoves}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#1E5641] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#164232] whitespace-nowrap shrink-0"
+              >
+                <FolderInput className="h-3.5 w-3.5" />
+                <span>Review &amp; Apply {selectedCount} Moves</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {plan.length === 0 ? (
+          <div className="py-12 text-center">
+            <FolderTree className="mx-auto h-7 w-7 text-[#94A3B8]" />
+            <h3 className="mt-3 text-sm font-semibold text-[#0F172A]">
+              No loose files loaded yet
+            </h3>
+            <p className="mx-auto mt-1 max-w-md text-xs leading-relaxed text-[#64748B]">
+              Click &ldquo;{accessToken ? 'Scan Loose Files' : 'Sign in & Scan Drive'}&rdquo; to preview a safe move plan for your Google Drive, or click &ldquo;Export Standalone Script (.gs)&rdquo; to run these exact rules directly inside Google Apps Script.
+            </p>
+          </div>
+        ) : (
+          <div className="mt-4 overflow-x-auto">
+            <table className="w-full min-w-[680px] border-collapse text-left text-xs">
+              <thead>
+                <tr className="border-b border-[#E2E8F0] text-[11px] font-semibold text-[#64748B]">
+                  <th className="w-10 py-2.5 pr-2">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all visible files"
+                      checked={
+                        filteredPlan.length > 0 &&
+                        filteredPlan.every((m) => m.selected)
+                      }
+                      onChange={(e) => handleToggleAllVisible(e.target.checked)}
+                      className="h-3.5 w-3.5 rounded accent-[#1E5641]"
+                    />
+                  </th>
+                  <th className="py-2.5 pr-4">File</th>
+                  <th className="py-2.5 pr-4">Destination Folder Path (Editable)</th>
+                  <th className="py-2.5">Matched Rule</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#F1F5F9]">
+                {filteredPlan.map((item) => (
+                  <tr key={item.fileId} className="hover:bg-[#F8FAFC]">
+                    <td className="py-2.5 pr-2 align-middle">
+                      <input
+                        type="checkbox"
+                        checked={item.selected}
+                        onChange={(e) =>
+                          setPlan((prev) =>
+                            prev.map((m) =>
+                              m.fileId === item.fileId
+                                ? { ...m, selected: e.target.checked }
+                                : m
+                            )
+                          )
+                        }
+                        className="h-3.5 w-3.5 rounded accent-[#1E5641]"
+                      />
+                    </td>
+                    <td className="max-w-xs py-2.5 pr-4 align-middle">
+                      <p className="truncate font-medium text-[#0F172A]">{item.fileName}</p>
+                      <p className="text-[11px] text-[#64748B]">
+                        {getFriendlyFileTypeLabel(item.mimeType, item.fileName)} · From{' '}
+                        {item.currentFolderName}
+                      </p>
+                    </td>
+                    <td className="py-2.5 pr-4 align-middle">
+                      <input
+                        type="text"
+                        value={item.targetFolderPath}
+                        onChange={(e) =>
+                          setPlan((prev) =>
+                            prev.map((m) =>
+                              m.fileId === item.fileId
+                                ? { ...m, targetFolderPath: e.target.value }
+                                : m
+                            )
+                          )
+                        }
+                        className="h-8 w-full min-w-[220px] rounded-md border border-[#E2E8F0] bg-white px-2.5 font-mono text-xs text-[#0F172A] focus:border-[#1E5641] focus:outline-none"
+                      />
+                    </td>
+                    <td className="py-2.5 align-middle text-[#475569]">{item.reason}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      {/* Undo Rollback Log */}
+      <section className="rounded-xl border border-[#E2E8F0] bg-white p-6">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E8F0] pb-4">
+          <div>
+            <h2 className="text-base font-semibold text-[#0F172A]">
+              Undo Rollback History
+            </h2>
+            <p className="mt-0.5 text-xs text-[#64748B]">
+              Every Drive organization run is recorded locally in your browser so you can restore original folders in one click.
+            </p>
+          </div>
+          <span className="font-mono text-xs text-[#64748B] tabular-nums">
+            {undoRuns.length} run{undoRuns.length === 1 ? '' : 's'}
+          </span>
+        </div>
+
+        {undoRuns.length === 0 ? (
+          <p className="py-6 text-center text-xs text-[#64748B]">
+            No organization runs applied yet. Applied moves will appear here with one-click undo.
+          </p>
+        ) : (
+          <div className="mt-3 divide-y divide-[#F1F5F9]">
+            {undoRuns.map((run) => (
+              <div
+                key={run.runId}
+                className="flex flex-wrap items-center justify-between gap-3 py-3"
+              >
+                <div>
+                  <p className="text-sm font-medium text-[#0F172A]">
+                    {run.strategyLabel}
+                  </p>
+                  <p className="text-xs text-[#64748B]">
+                    <span className="font-mono tabular-nums">{run.movedCount}</span> files ·{' '}
+                    <span className="font-mono tabular-nums">
+                      {new Date(run.timestamp).toLocaleString()}
+                    </span>{' '}
+                    ·{' '}
+                    <span
+                      className={
+                        run.status === 'applied'
+                          ? 'font-semibold text-[#16A34A]'
+                          : 'font-medium text-[#64748B]'
+                      }
+                    >
+                      {run.status === 'applied' ? 'Applied' : 'Reverted'}
+                    </span>
+                  </p>
+                </div>
+
+                {run.status === 'applied' && (
+                  <button
+                    type="button"
+                    onClick={() => handleUndoRun(run)}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-3 text-xs font-semibold text-[#0F172A] hover:bg-[#F8FAFC] whitespace-nowrap shrink-0"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    <span>Undo Run</span>
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
     </div>
   );
 };
