@@ -45,6 +45,8 @@ import {
   cleanWorksheetDraftText,
 } from '../lib/mathTextCleaner';
 import {
+  distributeQuizPoints,
+  MAX_QUIZ_POINTS,
   parseWorksheetToQuiz,
   readLocalQuizFile,
   SAMPLE_WORKSHEET_TEXT,
@@ -219,6 +221,8 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
   // Format-specific controls
   // Quiz
   const [quizCount, setQuizCount] = useState(10);
+  const [quizTotalPoints, setQuizTotalPoints] = useState(20);
+  const [quizPointsInput, setQuizPointsInput] = useState('20');
   const [quizRigor, setQuizRigor] = useState(RIGOR_LEVELS[0]);
   const [quizTypes, setQuizTypes] = useState<QuestionType[]>([
     'multiple_choice',
@@ -475,6 +479,7 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
         ...shared,
         cognitiveRigor: quizRigor,
         questionCount: Math.max(3, Math.min(50, quizCount || 10)),
+        totalPoints: quizTotalPoints,
         questionTypes: quizTypes,
         includeTrueFalse,
         includeFeedback,
@@ -525,6 +530,7 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
     sourceText,
     quizRigor,
     quizCount,
+    quizTotalPoints,
     quizTypes,
     includeTrueFalse,
     includeFeedback,
@@ -640,9 +646,12 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
     setParseError(null);
 
     if (format === 'quiz') {
+      const effectiveCount = Math.max(3, Math.min(50, quizCount || 10));
+      const perItemFallback = Math.max(1, Math.round(quizTotalPoints / effectiveCount));
       const parsed = parseWorksheetToQuiz(raw, {
         defaultTitle: `${resolvedTitleBase} Quiz`,
-        defaultPoints: 2,
+        defaultPoints: perItemFallback,
+        targetTotalPoints: appendQuiz ? undefined : quizTotalPoints,
       });
       if (parsed.questions.length === 0) {
         setParseError(
@@ -651,16 +660,29 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
         return;
       }
       if (appendQuiz && quizDraft) {
+        const combined = [...quizDraft.questions, ...parsed.questions];
+        const combinedTotal = combined.reduce((acc, q) => acc + q.points, 0);
+        const finalQuestions =
+          combinedTotal > MAX_QUIZ_POINTS
+            ? distributeQuizPoints(combined, MAX_QUIZ_POINTS)
+            : combined;
         setQuizDraft({
           ...quizDraft,
-          questions: [...quizDraft.questions, ...parsed.questions],
+          questions: finalQuestions,
         });
-        onToast('success', `Appended ${parsed.questions.length} questions`, 'Added to your quiz draft.');
+        onToast(
+          'success',
+          `Appended ${parsed.questions.length} questions`,
+          combinedTotal > MAX_QUIZ_POINTS
+            ? `Points scaled to the ${MAX_QUIZ_POINTS}-point maximum.`
+            : 'Added to your quiz draft.'
+        );
       } else {
+        const builtTotal = parsed.questions.reduce((acc, q) => acc + q.points, 0);
         setQuizDraft(parsed);
         onToast(
           'success',
-          `Built quiz with ${parsed.questions.length} questions`,
+          `Built quiz (${parsed.questions.length} questions · ${builtTotal} pts)`,
           'Review answer keys below, then export to Google Forms or Apps Script.'
         );
       }
@@ -723,11 +745,12 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
 
   const handleGenerateOfflineQuizFromSource = () => {
     if (!sourceText.trim()) return;
+    const effectiveCount = Math.max(3, Math.min(50, quizCount || 10));
     const generated = generateQuizFromNotes(sourceText, {
       title: `${resolvedTitleBase} Quiz`,
-      targetCount: Math.max(3, Math.min(50, quizCount || 10)),
+      targetCount: effectiveCount,
       questionTypes: quizTypes,
-      defaultPoints: 2,
+      defaultPoints: Math.max(1, Math.round(quizTotalPoints / effectiveCount)),
     });
     if (generated.questions.length === 0) {
       onToast(
@@ -737,10 +760,12 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
       );
       return;
     }
-    setQuizDraft(generated);
+    const weightedQuestions = distributeQuizPoints(generated.questions, quizTotalPoints);
+    const builtTotal = weightedQuestions.reduce((acc, q) => acc + q.points, 0);
+    setQuizDraft({ ...generated, questions: weightedQuestions });
     onToast(
       'success',
-      `Generated ${generated.questions.length} offline quiz questions`,
+      `Generated ${weightedQuestions.length} offline quiz questions (${builtTotal} pts)`,
       'Built locally from your attached file without AI.'
     );
     scrollToEditor();
@@ -1159,7 +1184,37 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
                     className="mt-1 h-9 w-full rounded-lg border border-[#CBD5E1] bg-white px-3 font-mono text-xs text-[#0F172A] tabular-nums focus:border-[#1E5641] focus:outline-none"
                   />
                 </div>
-                <div className="sm:col-span-9">
+                <div className="sm:col-span-3">
+                  <label htmlFor="quiz-points" className="block text-[11px] font-medium text-[#475569]">
+                    Total Quiz Points
+                  </label>
+                  <input
+                    id="quiz-points"
+                    type="number"
+                    min={0}
+                    max={MAX_QUIZ_POINTS}
+                    value={quizPointsInput}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      setQuizPointsInput(raw);
+                      if (raw === '') return;
+                      const parsed = Math.floor(Number(raw));
+                      if (!Number.isNaN(parsed)) {
+                        setQuizTotalPoints(Math.max(0, Math.min(MAX_QUIZ_POINTS, parsed)));
+                      }
+                    }}
+                    onBlur={() => {
+                      const clamped = Math.max(
+                        0,
+                        Math.min(MAX_QUIZ_POINTS, Math.floor(Number(quizPointsInput) || 0))
+                      );
+                      setQuizTotalPoints(clamped);
+                      setQuizPointsInput(String(clamped));
+                    }}
+                    className="mt-1 h-9 w-full rounded-lg border border-[#CBD5E1] bg-white px-3 font-mono text-xs text-[#0F172A] tabular-nums focus:border-[#1E5641] focus:outline-none"
+                  />
+                </div>
+                <div className="sm:col-span-6">
                   <label htmlFor="quiz-rigor" className="block text-[11px] font-medium text-[#475569]">
                     Cognitive Rigor
                   </label>

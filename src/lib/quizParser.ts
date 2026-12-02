@@ -627,11 +627,55 @@ function resolveAnswerMatches(rawAnswer: string, options: string[]): string[] {
   return matched;
 }
 
+const TYPE_WEIGHT_ORDER: Record<QuestionType, number> = {
+  paragraph: 4,
+  short_answer: 3,
+  checkbox: 2,
+  multiple_choice: 1,
+};
+
+export const MAX_QUIZ_POINTS = 100;
+
+/**
+ * Distributes a target integer point total across quiz questions so their sum
+ * matches targetTotalPoints exactly (weighting open-ended / multi-select items
+ * slightly higher when the total does not divide evenly).
+ */
+export function distributeQuizPoints(
+  questions: QuizQuestion[],
+  targetTotalPoints: number
+): QuizQuestion[] {
+  const count = questions.length;
+  if (count === 0) return questions;
+
+  const safeTotal = Math.max(0, Math.min(MAX_QUIZ_POINTS, Math.round(targetTotalPoints)));
+  const base = Math.floor(safeTotal / count);
+  const remainder = safeTotal - base * count;
+
+  const pointsByIdx = new Array<number>(count).fill(base);
+
+  if (remainder > 0) {
+    const rankedIndices = questions
+      .map((q, idx) => ({ idx, weight: TYPE_WEIGHT_ORDER[q.type] ?? 1 }))
+      .sort((a, b) => (b.weight !== a.weight ? b.weight - a.weight : b.idx - a.idx));
+
+    for (let i = 0; i < remainder; i++) {
+      pointsByIdx[rankedIndices[i].idx] += 1;
+    }
+  }
+
+  return questions.map((q, idx) => ({
+    ...q,
+    points: pointsByIdx[idx],
+  }));
+}
+
 export function parseWorksheetToQuiz(
   rawText: string,
   options: {
     defaultTitle?: string;
     defaultPoints?: number;
+    targetTotalPoints?: number;
     vocabStyle?: 'multiple_choice' | 'short_answer';
   } = {}
 ): QuizDraft {
@@ -651,11 +695,16 @@ export function parseWorksheetToQuiz(
   // First check if input is a CSV/TSV or Term-Definition vocabulary list
   const tableOrVocab = parseVocabOrTableLines(normalized, vocabStyle, defaultPoints);
   if (tableOrVocab && tableOrVocab.length > 0) {
+    const sliced = tableOrVocab.slice(0, 150);
+    const weighted =
+      typeof options.targetTotalPoints === 'number'
+        ? distributeQuizPoints(sliced, options.targetTotalPoints)
+        : sliced;
     return cleanQuizDraftText({
       title: options.defaultTitle || 'Vocabulary & Concept Quiz',
       description: 'Answer each question carefully. Points are displayed next to each item.',
       shuffleQuestions: false,
-      questions: tableOrVocab.slice(0, 150),
+      questions: weighted,
     });
   }
 
@@ -702,6 +751,7 @@ export function parseWorksheetToQuiz(
     inlineAnswer: string;
     feedbackCorrect: string;
     feedbackIncorrect: string;
+    explicitPoints?: number;
   }
 
   const blocks: RawBlock[] = [];
@@ -710,6 +760,7 @@ export function parseWorksheetToQuiz(
   const optionRe = /^(\*)?\s*(?:\(([A-Fa-f])\)|([A-Fa-f])[\.\)]|-\s*\[([xX ])\])\s+(.*)$/;
   const inlineAnswerRe = /^(?:answer|correct\s*answer|correct|key)\s*[:\-]\s*(.+)$/i;
   const feedbackRe = /^(?:feedback|explanation|note|rubric|grading\s*rubric)\s*[:\-]\s*(.+)$/i;
+  const pointsLineRe = /^(?:points?|pts?|marks?|value)\s*[:\-]\s*(\d{1,3})(?:\s*(?:pts?|points?|marks?))?$/i;
 
   for (let i = startLineIdx; i < lines.length; i++) {
     const rawTrimmed = lines[i].trim();
@@ -764,6 +815,12 @@ export function parseWorksheetToQuiz(
       continue;
     }
 
+    const ptsMatch = trimmed.match(pointsLineRe);
+    if (ptsMatch) {
+      current.explicitPoints = Math.max(0, Math.min(100, Number(ptsMatch[1]) || 0));
+      continue;
+    }
+
     const optMatch = trimmed.match(optionRe);
     if (optMatch) {
       const starred = Boolean(optMatch[1]) || (optMatch[4]?.toLowerCase() === 'x');
@@ -809,6 +866,7 @@ export function parseWorksheetToQuiz(
     const keySource = b.inlineAnswer || externalKeyMap.get(b.number) || externalKeyMap.get(idx + 1) || '';
     const uniqueOpts = Array.from(new Set(b.options.map((o) => o.text.trim()).filter(Boolean)));
     const starredTexts = b.options.filter((o) => o.starred).map((o) => o.text.trim());
+    const itemPoints = b.explicitPoints ?? defaultPoints;
 
     // True / False detection
     const isTrueFalse =
@@ -827,7 +885,7 @@ export function parseWorksheetToQuiz(
         prompt,
         options: tfOpts,
         correctAnswers: correct,
-        points: defaultPoints,
+        points: itemPoints,
         required: true,
         feedbackCorrect: b.feedbackCorrect,
         feedbackIncorrect: b.feedbackIncorrect,
@@ -849,7 +907,7 @@ export function parseWorksheetToQuiz(
         prompt,
         options: uniqueOpts,
         correctAnswers: correct.length > 0 ? correct : [uniqueOpts[0]],
-        points: defaultPoints,
+        points: itemPoints,
         required: true,
         feedbackCorrect: b.feedbackCorrect,
         feedbackIncorrect: b.feedbackIncorrect,
@@ -885,18 +943,36 @@ export function parseWorksheetToQuiz(
       prompt,
       options: [],
       correctAnswers: answers,
-      points: defaultPoints,
+      points: itemPoints,
       required: true,
       feedbackCorrect: feedbackNote,
       feedbackIncorrect: b.feedbackIncorrect,
     };
   });
 
+  const explicitSum = questions.reduce((acc, q) => acc + q.points, 0);
+  const hasAllExplicitPoints =
+    blocks.length > 0 && blocks.slice(0, 150).every((b) => typeof b.explicitPoints === 'number');
+
+  const cappedTarget =
+    typeof options.targetTotalPoints === 'number'
+      ? Math.max(0, Math.min(MAX_QUIZ_POINTS, Math.round(options.targetTotalPoints)))
+      : undefined;
+
+  const finalQuestions =
+    typeof cappedTarget === 'number'
+      ? hasAllExplicitPoints && explicitSum === cappedTarget
+        ? questions
+        : distributeQuizPoints(questions, cappedTarget)
+      : explicitSum > MAX_QUIZ_POINTS
+      ? distributeQuizPoints(questions, MAX_QUIZ_POINTS)
+      : questions;
+
   return cleanQuizDraftText({
     title: detectedTitle || 'Classroom Assessment',
     description: 'Answer each question carefully. Points are shown next to each item.',
     shuffleQuestions: false,
-    questions,
+    questions: finalQuestions,
   });
 }
 

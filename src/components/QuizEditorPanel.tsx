@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Check,
   ChevronDown,
@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { generateQuizAppsScript } from '../lib/appsScriptGenerator';
 import { createGoogleQuiz, isSafeHttpUrl } from '../lib/googleWorkspace';
-import { exportQuizAsCsv } from '../lib/quizParser';
+import { distributeQuizPoints, exportQuizAsCsv, MAX_QUIZ_POINTS } from '../lib/quizParser';
 import type {
   ConfirmActionConfig,
   CreatedQuizLink,
@@ -87,6 +87,12 @@ export const QuizEditorPanel: React.FC<QuizEditorPanelProps> = ({
   const [questionSearch, setQuestionSearch] = useState('');
   const [syncProgress, setSyncProgress] = useState<string | null>(null);
   const [lastCreatedLink, setLastCreatedLink] = useState<CreatedQuizLink | null>(null);
+  const currentTotalPoints = quiz.questions.reduce((acc, q) => acc + (Number(q.points) || 0), 0);
+  const [targetTotalInput, setTargetTotalInput] = useState(String(currentTotalPoints));
+
+  useEffect(() => {
+    setTargetTotalInput(String(currentTotalPoints));
+  }, [currentTotalPoints]);
 
   const updateQuestion = (id: string, updater: (q: QuizQuestion) => QuizQuestion) => {
     onChange({
@@ -106,9 +112,11 @@ export const QuizEditorPanel: React.FC<QuizEditorPanelProps> = ({
 
   const handleDuplicateQuestion = (index: number) => {
     const orig = quiz.questions[index];
+    const remaining = Math.max(0, MAX_QUIZ_POINTS - currentTotalPoints);
     const copy: QuizQuestion = {
       ...orig,
       id: `q_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      points: Math.min(orig.points, remaining),
       options: [...orig.options],
       correctAnswers: [...orig.correctAnswers],
     };
@@ -125,7 +133,8 @@ export const QuizEditorPanel: React.FC<QuizEditorPanelProps> = ({
   };
 
   const handleAddQuestion = (type: QuestionType) => {
-    const fallbackPts = quiz.questions[0]?.points ?? 2;
+    const remaining = Math.max(0, MAX_QUIZ_POINTS - currentTotalPoints);
+    const fallbackPts = Math.min(quiz.questions[0]?.points ?? 2, remaining);
     onChange({
       ...quiz,
       questions: [...quiz.questions, createStarterQuizQuestion(type, fallbackPts)],
@@ -133,10 +142,41 @@ export const QuizEditorPanel: React.FC<QuizEditorPanelProps> = ({
   };
 
   const handleSetAllPoints = (pts: number) => {
+    const rawTotal = pts * quiz.questions.length;
+    if (rawTotal > MAX_QUIZ_POINTS) {
+      onChange({
+        ...quiz,
+        questions: distributeQuizPoints(quiz.questions, MAX_QUIZ_POINTS),
+      });
+      onToast(
+        'info',
+        `Capped at ${MAX_QUIZ_POINTS} total points`,
+        `Maximum quiz total is ${MAX_QUIZ_POINTS} pts across ${quiz.questions.length} questions.`
+      );
+      return;
+    }
     onChange({
       ...quiz,
       questions: quiz.questions.map((q) => ({ ...q, points: pts })),
     });
+  };
+
+  const handleApplyTotalPoints = () => {
+    if (quiz.questions.length === 0) return;
+    const parsed = Math.max(
+      0,
+      Math.min(MAX_QUIZ_POINTS, Math.floor(Number(targetTotalInput) || 0))
+    );
+    setTargetTotalInput(String(parsed));
+    onChange({
+      ...quiz,
+      questions: distributeQuizPoints(quiz.questions, parsed),
+    });
+    onToast(
+      'success',
+      `Quiz set to ${parsed} total points`,
+      `Distributed across ${quiz.questions.length} question${quiz.questions.length === 1 ? '' : 's'}.`
+    );
   };
 
   const handleExportAppsScript = () => {
@@ -369,13 +409,41 @@ export const QuizEditorPanel: React.FC<QuizEditorPanelProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-xs">
-            <span className="text-[#64748B]">Set all points:</span>
+            <label className="inline-flex items-center gap-1.5 text-[#64748B]">
+              <span>Quiz worth:</span>
+              <input
+                type="number"
+                min={0}
+                max={MAX_QUIZ_POINTS}
+                value={targetTotalInput}
+                onChange={(e) => setTargetTotalInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleApplyTotalPoints();
+                  }
+                }}
+                aria-label="Total quiz points"
+                className="h-7 w-16 rounded-md border border-[#CBD5E1] bg-white px-2 font-mono text-xs text-[#0F172A] tabular-nums focus:border-[#1E5641] focus:outline-none"
+              />
+              <span>pts</span>
+            </label>
+            <button
+              type="button"
+              onClick={handleApplyTotalPoints}
+              className="h-7 rounded-md border border-[#B7D7C7] bg-[#EFF7F3] px-2.5 text-xs font-semibold text-[#1E5641] transition-colors hover:bg-[#E1F1E9]"
+            >
+              Apply
+            </button>
+
+            <span className="ml-1 text-[#CBD5E1]">|</span>
+            <span className="text-[#64748B]">Each:</span>
             {[1, 2, 5].map((pts) => (
               <button
                 key={pts}
                 type="button"
                 onClick={() => handleSetAllPoints(pts)}
-                className="h-7 rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 font-mono text-xs text-[#334155] tabular-nums hover:border-[#1E5641] hover:text-[#1E5641]"
+                className="h-7 rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-2 font-mono text-xs text-[#334155] tabular-nums hover:border-[#1E5641] hover:text-[#1E5641]"
               >
                 {pts} pt{pts === 1 ? '' : 's'}
               </button>
@@ -448,14 +516,20 @@ export const QuizEditorPanel: React.FC<QuizEditorPanelProps> = ({
                     <input
                       type="number"
                       min={0}
-                      max={100}
+                      max={Math.max(0, MAX_QUIZ_POINTS - (totalPoints - (Number(q.points) || 0)))}
                       value={q.points}
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        const otherPts = totalPoints - (Number(q.points) || 0);
+                        const maxAllowed = Math.max(0, MAX_QUIZ_POINTS - otherPts);
+                        const nextPts = Math.max(
+                          0,
+                          Math.min(maxAllowed, Math.floor(Number(e.target.value) || 0))
+                        );
                         updateQuestion(q.id, (prev) => ({
                           ...prev,
-                          points: Math.max(0, Number(e.target.value) || 0),
-                        }))
-                      }
+                          points: nextPts,
+                        }));
+                      }}
                       className="h-8 w-14 rounded-md border border-[#CBD5E1] bg-[#F8FAFC] px-2 font-mono text-xs text-[#0F172A] tabular-nums focus:border-[#1E5641] focus:outline-none"
                     />
                   </label>

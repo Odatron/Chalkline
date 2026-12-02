@@ -72,6 +72,7 @@ export interface AlbertaPromptConfig {
   readingLevel: string;
   cognitiveRigor: string;
   questionCount: number;
+  totalPoints?: number;
   questionTypes: QuestionType[];
   includeTrueFalse: boolean;
   includeFeedback: boolean;
@@ -143,6 +144,9 @@ export function buildAlbertaQuizPrompt(config: AlbertaPromptConfig): string {
     '',
     `QUIZ STRUCTURE:`,
     `- Total Questions: Exactly ${config.questionCount} distinct, non-repetitive questions`,
+    ...(typeof config.totalPoints === 'number'
+      ? [`- Total Quiz Value: ${config.totalPoints} points total`]
+      : []),
     `- Include a balanced mix of ONLY these question formats:`,
     ...typeLines,
     `- Write clear, fair distractors with no "all of the above" or trick wording.`,
