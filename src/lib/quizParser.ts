@@ -1,5 +1,6 @@
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import type { QuestionType, QuizDraft, QuizQuestion } from '../types';
+import { cleanAiMathText, cleanQuizDraftText } from './mathTextCleaner';
 
 export const SAMPLE_WORKSHEET_TEXT = `Cell Structure & Photosynthesis Check-In
 
@@ -583,9 +584,14 @@ function buildVocabQuestions(
 function resolveAnswerMatches(rawAnswer: string, options: string[]): string[] {
   const trimmed = rawAnswer.trim();
   if (!trimmed) return [];
+  const cleanedTrimmed = cleanAiMathText(trimmed).toLowerCase();
 
-  // Check exact match first
-  const exact = options.find((o) => o.toLowerCase() === trimmed.toLowerCase());
+  // Check exact match first (raw or Unicode-cleaned)
+  const exact = options.find(
+    (o) =>
+      o.toLowerCase() === trimmed.toLowerCase() ||
+      cleanAiMathText(o).toLowerCase() === cleanedTrimmed
+  );
   if (exact) return [exact];
 
   // Check comma/and-separated tokens (letters like "A, C" or full text)
@@ -604,11 +610,16 @@ function resolveAnswerMatches(rawAnswer: string, options: string[]): string[] {
         continue;
       }
     }
-    const textMatch = options.find(
-      (o) =>
+    const cleanPart = cleanAiMathText(part).toLowerCase();
+    const textMatch = options.find((o) => {
+      const cleanOpt = cleanAiMathText(o).toLowerCase();
+      return (
         o.toLowerCase() === part.toLowerCase() ||
-        o.toLowerCase().startsWith(part.toLowerCase())
-    );
+        o.toLowerCase().startsWith(part.toLowerCase()) ||
+        cleanOpt === cleanPart ||
+        cleanOpt.startsWith(cleanPart)
+      );
+    });
     if (textMatch && !matched.includes(textMatch)) {
       matched.push(textMatch);
     }
@@ -640,12 +651,12 @@ export function parseWorksheetToQuiz(
   // First check if input is a CSV/TSV or Term-Definition vocabulary list
   const tableOrVocab = parseVocabOrTableLines(normalized, vocabStyle, defaultPoints);
   if (tableOrVocab && tableOrVocab.length > 0) {
-    return {
+    return cleanQuizDraftText({
       title: options.defaultTitle || 'Vocabulary & Concept Quiz',
       description: 'Answer each question carefully. Points are displayed next to each item.',
       shuffleQuestions: false,
       questions: tableOrVocab.slice(0, 150),
-    };
+    });
   }
 
   // Separate optional trailing "Answer Key" section
@@ -881,12 +892,12 @@ export function parseWorksheetToQuiz(
     };
   });
 
-  return {
+  return cleanQuizDraftText({
     title: detectedTitle || 'Classroom Assessment',
     description: 'Answer each question carefully. Points are shown next to each item.',
     shuffleQuestions: false,
     questions,
-  };
+  });
 }
 
 export function exportQuizAsCsv(quiz: QuizDraft): string {

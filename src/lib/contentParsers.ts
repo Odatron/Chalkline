@@ -6,6 +6,11 @@ import type {
   WorksheetDraft,
   WorksheetSection,
 } from '../types';
+import {
+  cleanLessonDraftText,
+  cleanSlidesDraftText,
+  cleanWorksheetDraftText,
+} from './mathTextCleaner';
 
 export const SAMPLE_SLIDES_OUTPUT = `Science 9 — Biological Diversity
 Subtitle: Grade 9 Alberta Curriculum Lesson Deck
@@ -207,11 +212,11 @@ export function parseSlidesOutput(rawText: string, fallbackTitle?: string): Slid
 
   if (current) slides.push(current);
 
-  return {
+  return cleanSlidesDraftText({
     title: title || 'Classroom Slide Deck',
     subtitle,
     slides: slides.slice(0, 50),
-  };
+  });
 }
 
 export function buildPrintableSlidesHtml(deck: SlideDeckDraft): string {
@@ -389,13 +394,13 @@ export function parseWorksheetOutput(rawText: string, fallbackTitle?: string): W
     }
   }
 
-  return {
+  return cleanWorksheetDraftText({
     title: title || 'Classroom Worksheet',
     courseLine: '',
     directions,
     wordBank,
     sections: sections.filter((s) => s.items.length > 0),
-  };
+  });
 }
 
 export function buildPrintableWorksheetHtml(
@@ -621,7 +626,7 @@ export function parseLessonOutput(
 
   const totalMinutes = phases.reduce((sum, p) => sum + (Number(p.minutes) || 0), 0);
 
-  return {
+  return cleanLessonDraftText({
     title: title || 'Classroom Lesson Plan',
     courseUnit: fallbackCourseUnit,
     durationMinutes: totalMinutes > 0 ? totalMinutes : 60,
@@ -630,7 +635,7 @@ export function parseLessonOutput(
     phases,
     assessment,
     differentiation,
-  };
+  });
 }
 
 export function buildPrintableLessonHtml(plan: LessonPlanDraft): string {

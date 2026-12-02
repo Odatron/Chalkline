@@ -24,9 +24,10 @@ import {
   buildAlbertaQuizPrompt,
   buildAlbertaSlidesPrompt,
   buildAlbertaWorksheetPrompt,
+  getCourseUnitOutcomes,
+  getCourseUnitTitles,
   type AlbertaGradeBand,
 } from '../lib/albertaCurriculum';
-import { getAlbertaUnitOutcomes } from '../lib/albertaOutcomes';
 import {
   parseLessonOutput,
   parseSlidesOutput,
@@ -37,6 +38,12 @@ import {
 } from '../lib/contentParsers';
 import { listGoogleDocsForImport, readDriveDocAsText } from '../lib/googleWorkspace';
 import { generateQuizFromNotes } from '../lib/localQuizGenerator';
+import {
+  cleanLessonDraftText,
+  cleanQuizDraftText,
+  cleanSlidesDraftText,
+  cleanWorksheetDraftText,
+} from '../lib/mathTextCleaner';
 import {
   parseWorksheetToQuiz,
   readLocalQuizFile,
@@ -263,35 +270,39 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
   });
   const [parseError, setParseError] = useState<string | null>(null);
 
-  // Step 4 drafts (persisted locally)
-  const [quizDraft, setQuizDraft] = useState<QuizDraft | null>(() =>
-    safeLoadStorage(
+  // Step 4 drafts (persisted locally — also auto-clean any legacy LaTeX markup on load)
+  const [quizDraft, setQuizDraft] = useState<QuizDraft | null>(() => {
+    const loaded = safeLoadStorage(
       STORAGE_KEYS.quiz,
       (v): v is QuizDraft =>
         Boolean(v) && typeof v === 'object' && Array.isArray((v as QuizDraft).questions)
-    )
-  );
-  const [slidesDraft, setSlidesDraft] = useState<SlideDeckDraft | null>(() =>
-    safeLoadStorage(
+    );
+    return loaded ? cleanQuizDraftText(loaded) : null;
+  });
+  const [slidesDraft, setSlidesDraft] = useState<SlideDeckDraft | null>(() => {
+    const loaded = safeLoadStorage(
       STORAGE_KEYS.slides,
       (v): v is SlideDeckDraft =>
         Boolean(v) && typeof v === 'object' && Array.isArray((v as SlideDeckDraft).slides)
-    )
-  );
-  const [worksheetDraft, setWorksheetDraft] = useState<WorksheetDraft | null>(() =>
-    safeLoadStorage(
+    );
+    return loaded ? cleanSlidesDraftText(loaded) : null;
+  });
+  const [worksheetDraft, setWorksheetDraft] = useState<WorksheetDraft | null>(() => {
+    const loaded = safeLoadStorage(
       STORAGE_KEYS.worksheet,
       (v): v is WorksheetDraft =>
         Boolean(v) && typeof v === 'object' && Array.isArray((v as WorksheetDraft).sections)
-    )
-  );
-  const [lessonDraft, setLessonDraft] = useState<LessonPlanDraft | null>(() =>
-    safeLoadStorage(
+    );
+    return loaded ? cleanWorksheetDraftText(loaded) : null;
+  });
+  const [lessonDraft, setLessonDraft] = useState<LessonPlanDraft | null>(() => {
+    const loaded = safeLoadStorage(
       STORAGE_KEYS.lesson,
       (v): v is LessonPlanDraft =>
         Boolean(v) && typeof v === 'object' && Array.isArray((v as LessonPlanDraft).phases)
-    )
-  );
+    );
+    return loaded ? cleanLessonDraftText(loaded) : null;
+  });
 
   const editorRef = useRef<HTMLDivElement | null>(null);
 
@@ -374,13 +385,17 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
   );
 
   const unitOutcomes = useMemo(
-    () => (band === 'custom' ? [] : getAlbertaUnitOutcomes(courseId, unitName)),
-    [band, courseId, unitName]
+    () => (band === 'custom' ? [] : getCourseUnitOutcomes(selectedCourse, unitName)),
+    [band, selectedCourse, unitName]
   );
 
-  const [selectedOutcomes, setSelectedOutcomes] = useState<string[]>(() =>
-    getAlbertaUnitOutcomes('ab_soc_10_1', 'Related Issue 1: Should globalization shape identity?')
-  );
+  const [selectedOutcomes, setSelectedOutcomes] = useState<string[]>(() => {
+    const initialCourse = ALBERTA_COURSES.find((c) => c.id === 'ab_soc_10_1') || null;
+    return getCourseUnitOutcomes(
+      initialCourse,
+      'Related Issue 1: Should globalization shape identity?'
+    );
+  });
 
   useEffect(() => {
     setSelectedOutcomes(unitOutcomes);
@@ -399,7 +414,7 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
       const first = ALBERTA_COURSES.find((c) => c.band === nextBand);
       if (first) {
         setCourseId(first.id);
-        setUnitName(first.units[0] || '');
+        setUnitName(getCourseUnitTitles(first)[0] || '');
       }
     }
   };
@@ -410,7 +425,7 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
       const firstMatch = bandCourses.find((c) => c.subject === nextSubject);
       if (firstMatch && selectedCourse?.subject !== nextSubject) {
         setCourseId(firstMatch.id);
-        setUnitName(firstMatch.units[0] || '');
+        setUnitName(getCourseUnitTitles(firstMatch)[0] || '');
       }
     }
   };
@@ -418,7 +433,7 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
   const handleCourseChange = (nextCourseId: string) => {
     setCourseId(nextCourseId);
     const found = ALBERTA_COURSES.find((c) => c.id === nextCourseId);
-    if (found) setUnitName(found.units[0] || '');
+    if (found) setUnitName(getCourseUnitTitles(found)[0] || '');
   };
 
   const toggleQuizType = (qt: QuestionType) => {
@@ -459,7 +474,7 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
       return buildAlbertaQuizPrompt({
         ...shared,
         cognitiveRigor: quizRigor,
-        questionCount: quizCount,
+        questionCount: Math.max(3, Math.min(50, quizCount || 10)),
         questionTypes: quizTypes,
         includeTrueFalse,
         includeFeedback,
@@ -710,7 +725,7 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
     if (!sourceText.trim()) return;
     const generated = generateQuizFromNotes(sourceText, {
       title: `${resolvedTitleBase} Quiz`,
-      targetCount: quizCount,
+      targetCount: Math.max(3, Math.min(50, quizCount || 10)),
       questionTypes: quizTypes,
       defaultPoints: 2,
     });
@@ -898,7 +913,7 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
           <div className="flex flex-wrap items-center gap-1 rounded-lg bg-[#F1F5F9] p-1">
             {(
               [
-                ['elementary', 'Gr 4–6'],
+                ['elementary', 'K–6'],
                 ['junior_high', 'Gr 7–9'],
                 ['high_school', 'Gr 10–12'],
                 ['custom', 'Custom'],
@@ -1015,7 +1030,7 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
                 onChange={(e) => setUnitName(e.target.value)}
                 className="mt-1 h-9 w-full rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-2.5 text-xs font-medium text-[#0F172A] focus:border-[#1E5641] focus:bg-white focus:outline-none"
               >
-                {(selectedCourse?.units || []).map((u) => (
+                {(selectedCourse ? getCourseUnitTitles(selectedCourse) : []).map((u) => (
                   <option key={u} value={u}>
                     {u}
                   </option>
@@ -1030,7 +1045,9 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
           <div className="rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-[11px] font-semibold text-[#0F172A]">
-                Specific Outcomes in This Unit{' '}
+                {unitName.startsWith('Full Course')
+                  ? 'All Course Outcomes (select any mix across units)'
+                  : 'Specific Outcomes in This Unit'}{' '}
                 <span className="font-mono font-normal text-[#64748B] tabular-nums">
                   ({selectedOutcomes.length} of {unitOutcomes.length} selected)
                 </span>
@@ -1052,7 +1069,7 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
                 </button>
               </div>
             </div>
-            <div className="mt-2.5 grid grid-cols-1 gap-2 md:grid-cols-2">
+            <div className="mt-2.5 max-h-64 overflow-y-auto pr-1 grid grid-cols-1 gap-2 md:grid-cols-2">
               {unitOutcomes.map((outcome) => {
                 const checked = selectedOutcomes.includes(outcome);
                 return (
@@ -1125,11 +1142,20 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
                     id="quiz-count"
                     type="number"
                     min={3}
-                    max={40}
-                    value={quizCount}
-                    onChange={(e) =>
-                      setQuizCount(Math.max(3, Math.min(40, Number(e.target.value) || 10)))
-                    }
+                    max={50}
+                    value={quizCount || ''}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      if (raw === '') {
+                        setQuizCount(0);
+                        return;
+                      }
+                      const parsed = Math.floor(Number(raw));
+                      if (!Number.isNaN(parsed)) {
+                        setQuizCount(Math.max(0, Math.min(50, parsed)));
+                      }
+                    }}
+                    onBlur={() => setQuizCount((prev) => Math.max(3, Math.min(50, prev || 10)))}
                     className="mt-1 h-9 w-full rounded-lg border border-[#CBD5E1] bg-white px-3 font-mono text-xs text-[#0F172A] tabular-nums focus:border-[#1E5641] focus:outline-none"
                   />
                 </div>
