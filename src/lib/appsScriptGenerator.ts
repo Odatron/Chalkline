@@ -28,103 +28,260 @@ function safeJsonScript(value: unknown): string {
     .replace(/<\/script/gi, '<\\/script');
 }
 
+function sanitizeFormSingleLine(value: string): string {
+  return (value ?? '')
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/[\u0000-\u001F\u007F]/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+function sanitizeFormMultiline(value: string): string {
+  return (value ?? '')
+    .replace(/\r\n?/g, '\n')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
+    .trim();
+}
+
 /**
  * Generates a self-contained Google Apps Script (.gs) that creates an auto-graded
  * Google Form Quiz with zero student email collection and zero API keys required.
  */
 export function generateQuizAppsScript(quiz: QuizDraft): string {
-  const safeTitleComment = sanitizeCommentLine(quiz.title || 'Classroom Quiz');
-  const lines: string[] = [
-    '/**',
-    ` * Chalkline — Auto-Graded Google Forms Quiz Script`,
-    ` * Title: ${safeTitleComment}`,
-    ` * Privacy: Collects ZERO student emails and requests zero student response data.`,
-    ' *',
-    ' * How to run (free, no API key required):',
-    ' * 1. Go to https://script.google.com and click "New project".',
-    ' * 2. Paste this entire file into Code.gs and click Save.',
-    ' * 3. Select "createChalklineQuiz" and click Run.',
-    ' * 4. Open Execution Log at the bottom for your Quiz Editor & Live Form URLs.',
-    ' */',
-    'function createChalklineQuiz() {',
-    `  var form = FormApp.create(${escapeJs(quiz.title || 'Classroom Quiz')});`,
-    `  form.setDescription(${escapeJs(quiz.description || '')});`,
-    '  form.setIsQuiz(true);',
-    '  form.setCollectEmail(false);',
-    '  form.setLimitOneResponsePerUser(false);',
-    `  form.setShuffleQuestions(${quiz.shuffleQuestions ? 'true' : 'false'});`,
-    '',
-  ];
+  const safeTitle = sanitizeFormSingleLine(quiz.title || 'Classroom Quiz') || 'Classroom Quiz';
+  const safeTitleComment = sanitizeCommentLine(safeTitle);
+  const safeDescription = sanitizeFormMultiline(quiz.description || '');
 
-  quiz.questions.forEach((q, idx) => {
-    const varName = `item${idx + 1}`;
-    const prompt = q.prompt.trim() || `Question ${idx + 1}`;
+  const serializedQuestions = quiz.questions.map((q, idx) => {
+    const prompt = sanitizeFormSingleLine(q.prompt) || `Question ${idx + 1}`;
     const points = Math.max(0, Math.round(Number(q.points) || 0));
+    const isChoice = q.type === 'multiple_choice' || q.type === 'checkbox';
 
-    lines.push(`  // Question ${idx + 1}`);
-    if (q.type === 'multiple_choice' || q.type === 'checkbox') {
-      const addMethod = q.type === 'checkbox' ? 'addCheckboxItem' : 'addMultipleChoiceItem';
-      const uniqueOptions = Array.from(new Set(q.options.map((o) => o.trim()).filter(Boolean)));
-      const safeOptions = uniqueOptions.length >= 2 ? uniqueOptions : ['Option A', 'Option B'];
+    let options: string[] = [];
+    let correctIndices: number[] = [];
 
-      lines.push(`  var ${varName} = form.${addMethod}();`);
-      lines.push(`  ${varName}.setTitle(${escapeJs(prompt)});`);
-      lines.push(`  ${varName}.setRequired(${q.required ? 'true' : 'false'});`);
-      lines.push(`  ${varName}.setPoints(${points});`);
-      lines.push(`  ${varName}.setChoices([`);
-      safeOptions.forEach((opt, optIdx) => {
-        const isCorrect = q.correctAnswers.includes(opt);
-        const comma = optIdx < safeOptions.length - 1 ? ',' : '';
-        lines.push(`    ${varName}.createChoice(${escapeJs(opt)}, ${isCorrect ? 'true' : 'false'})${comma}`);
+    if (isChoice) {
+      const seen = new Set<string>();
+      for (const rawOpt of q.options) {
+        const cleaned = sanitizeFormSingleLine(rawOpt);
+        if (!cleaned) continue;
+        const key = cleaned.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        options.push(cleaned);
+      }
+      if (options.length < 2) {
+        options = ['Option A', 'Option B'];
+      }
+
+      const normalizedAnswers = new Set(
+        q.correctAnswers.map((a) => sanitizeFormSingleLine(a).toLowerCase()).filter(Boolean)
+      );
+
+      options.forEach((opt, optIdx) => {
+        if (normalizedAnswers.has(opt.toLowerCase())) {
+          if (q.type === 'multiple_choice' && correctIndices.length >= 1) {
+            return;
+          }
+          correctIndices.push(optIdx);
+        }
       });
-      lines.push('  ]);');
-
-      if (q.feedbackCorrect?.trim()) {
-        lines.push(
-          `  ${varName}.setFeedbackForCorrect(FormApp.createFeedback().setText(${escapeJs(q.feedbackCorrect.trim())}).build());`
-        );
-      }
-      if (q.feedbackIncorrect?.trim()) {
-        lines.push(
-          `  ${varName}.setFeedbackForIncorrect(FormApp.createFeedback().setText(${escapeJs(q.feedbackIncorrect.trim())}).build());`
-        );
-      }
-    } else if (q.type === 'short_answer') {
-      lines.push(`  var ${varName} = form.addTextItem();`);
-      lines.push(`  ${varName}.setTitle(${escapeJs(prompt)});`);
-      lines.push(`  ${varName}.setRequired(${q.required ? 'true' : 'false'});`);
-      lines.push(`  ${varName}.setPoints(${points});`);
-      const noteParts: string[] = [];
-      if (q.correctAnswers.length > 0) {
-        noteParts.push(`Expected answer(s): ${q.correctAnswers.join(', ')}`);
-      }
-      if (q.feedbackCorrect?.trim()) {
-        noteParts.push(q.feedbackCorrect.trim());
-      }
-      if (noteParts.length > 0) {
-        lines.push(
-          `  ${varName}.setGeneralFeedback(FormApp.createFeedback().setText(${escapeJs(noteParts.join(' · '))}).build());`
-        );
-      }
-    } else {
-      lines.push(`  var ${varName} = form.addParagraphTextItem();`);
-      lines.push(`  ${varName}.setTitle(${escapeJs(prompt)});`);
-      lines.push(`  ${varName}.setRequired(${q.required ? 'true' : 'false'});`);
-      lines.push(`  ${varName}.setPoints(${points});`);
-      if (q.feedbackCorrect?.trim()) {
-        lines.push(
-          `  ${varName}.setGeneralFeedback(FormApp.createFeedback().setText(${escapeJs(q.feedbackCorrect.trim())}).build());`
-        );
-      }
     }
-    lines.push('');
+
+    const expectedShortAnswers =
+      q.type === 'short_answer'
+        ? q.correctAnswers.map((a) => sanitizeFormSingleLine(a)).filter(Boolean)
+        : [];
+
+    const feedbackCorrect = sanitizeFormMultiline(q.feedbackCorrect || '');
+    const feedbackIncorrect = sanitizeFormMultiline(q.feedbackIncorrect || '');
+
+    return {
+      type: q.type,
+      prompt,
+      required: Boolean(q.required),
+      points,
+      options,
+      correctIndices,
+      expectedShortAnswers,
+      feedbackCorrect,
+      feedbackIncorrect,
+    };
   });
 
-  lines.push("  Logger.log('Quiz Editor URL: ' + form.getEditUrl());");
-  lines.push("  Logger.log('Student Quiz Link: ' + form.getPublishedUrl());");
-  lines.push('}');
+  return `/**
+ * Chalkline — Auto-Graded Google Forms Quiz Script
+ * Title: ${safeTitleComment}
+ * Questions: ${serializedQuestions.length}
+ * Privacy: Collects ZERO student emails and requests zero student response data.
+ *
+ * How to run (free, no API key required):
+ * 1. Go to https://script.google.com and click "New project".
+ * 2. Paste this entire file into Code.gs and click Save.
+ * 3. Select "createChalklineQuiz" and click Run.
+ * 4. Open Execution Log at the bottom for your Quiz Editor & Live Form URLs.
+ */
 
-  return lines.join('\n');
+var QUIZ_CONFIG = ${safeJsonScript({
+    title: safeTitle,
+    description: safeDescription,
+    shuffleQuestions: Boolean(quiz.shuffleQuestions),
+    questions: serializedQuestions,
+  })};
+
+function cleanFormText_(text) {
+  return String(text || '')
+    .replace(/[\\r\\n\\t]+/g, ' ')
+    .replace(/[\\u0000-\\u001F\\u007F]/g, '')
+    .replace(/\\s{2,}/g, ' ')
+    .trim();
+}
+
+function createChalklineQuiz() {
+  var form = FormApp.create(QUIZ_CONFIG.title || 'Classroom Quiz');
+  form.setIsQuiz(true);
+  if (QUIZ_CONFIG.description) {
+    form.setDescription(QUIZ_CONFIG.description);
+  }
+
+  // Some school Google Workspace domains enforce email/limit settings at the admin level.
+  try { form.setCollectEmail(false); } catch (e) {}
+  try { form.setLimitOneResponsePerUser(false); } catch (e) {}
+  try { form.setShuffleQuestions(Boolean(QUIZ_CONFIG.shuffleQuestions)); } catch (e) {}
+
+  var questions = QUIZ_CONFIG.questions || [];
+  for (var i = 0; i < questions.length; i++) {
+    var q = questions[i];
+    var title = cleanFormText_(q.prompt) || ('Question ' + (i + 1));
+    var pts = Math.max(0, Math.round(Number(q.points) || 0));
+
+    if (q.type === 'multiple_choice' || q.type === 'checkbox') {
+      var item = q.type === 'checkbox'
+        ? form.addCheckboxItem()
+        : form.addMultipleChoiceItem();
+
+      item.setTitle(title);
+      item.setRequired(Boolean(q.required));
+
+      // Deduplicate and clean options strictly for Google Forms
+      var seen = {};
+      var cleanOpts = [];
+      var correctMap = {};
+      var rawIndices = q.correctIndices || [];
+      for (var c = 0; c < rawIndices.length; c++) {
+        correctMap[rawIndices[c]] = true;
+      }
+
+      var optEntries = [];
+      var rawOpts = q.options || [];
+      for (var j = 0; j < rawOpts.length; j++) {
+        var optText = cleanFormText_(rawOpts[j]);
+        if (!optText) continue;
+        var key = optText.toLowerCase();
+        if (seen[key]) continue;
+        seen[key] = true;
+        cleanOpts.push(optText);
+        optEntries.push({ text: optText, isCorrect: Boolean(correctMap[j]) });
+      }
+
+      if (optEntries.length < 2) {
+        optEntries = [
+          { text: 'Option A', isCorrect: false },
+          { text: 'Option B', isCorrect: false }
+        ];
+        cleanOpts = ['Option A', 'Option B'];
+      }
+
+      var hasCorrect = false;
+      for (var k = 0; k < optEntries.length; k++) {
+        if (optEntries[k].isCorrect) {
+          hasCorrect = true;
+          break;
+        }
+      }
+
+      // Set choices BEFORE points & feedback to avoid Forms state-validation errors
+      try {
+        var choices = [];
+        for (var m = 0; m < optEntries.length; m++) {
+          choices.push(
+            hasCorrect
+              ? item.createChoice(optEntries[m].text, optEntries[m].isCorrect)
+              : item.createChoice(optEntries[m].text)
+          );
+        }
+        item.setChoices(choices);
+      } catch (choiceErr) {
+        Logger.log('Q' + (i + 1) + ' choice key fallback: ' + choiceErr.message);
+        item.setChoiceValues(cleanOpts);
+      }
+
+      if (pts > 0) {
+        try { item.setPoints(pts); } catch (ptErr) {
+          Logger.log('Q' + (i + 1) + ' points note: ' + ptErr.message);
+        }
+      }
+
+      if (hasCorrect && q.feedbackCorrect) {
+        try {
+          item.setFeedbackForCorrect(
+            FormApp.createFeedback().setText(q.feedbackCorrect).build()
+          );
+        } catch (fbErr) {}
+      }
+      if (hasCorrect && q.feedbackIncorrect) {
+        try {
+          item.setFeedbackForIncorrect(
+            FormApp.createFeedback().setText(q.feedbackIncorrect).build()
+          );
+        } catch (fbErr2) {}
+      }
+    } else if (q.type === 'short_answer') {
+      var textItem = form.addTextItem();
+      textItem.setTitle(title);
+      textItem.setRequired(Boolean(q.required));
+      if (pts > 0) {
+        try { textItem.setPoints(pts); } catch (e) {}
+      }
+      var noteParts = [];
+      if (q.expectedShortAnswers && q.expectedShortAnswers.length > 0) {
+        noteParts.push('Expected answer(s): ' + q.expectedShortAnswers.join(', '));
+      }
+      if (q.feedbackCorrect) {
+        noteParts.push(q.feedbackCorrect);
+      }
+      if (noteParts.length > 0) {
+        try {
+          textItem.setGeneralFeedback(
+            FormApp.createFeedback().setText(noteParts.join(' · ')).build()
+          );
+        } catch (e) {}
+      }
+    } else {
+      var paraItem = form.addParagraphTextItem();
+      paraItem.setTitle(title);
+      paraItem.setRequired(Boolean(q.required));
+      if (pts > 0) {
+        try { paraItem.setPoints(pts); } catch (e) {}
+      }
+      if (q.feedbackCorrect) {
+        try {
+          paraItem.setGeneralFeedback(
+            FormApp.createFeedback().setText(q.feedbackCorrect).build()
+          );
+        } catch (e) {}
+      }
+    }
+
+    if (i > 0 && i % 15 === 0) {
+      Utilities.sleep(100);
+    }
+  }
+
+  Logger.log('Quiz Editor URL: ' + form.getEditUrl());
+  Logger.log('Student Quiz Link: ' + form.getPublishedUrl());
+}
+`;
 }
 
 /**

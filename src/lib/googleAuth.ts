@@ -92,6 +92,29 @@ export const googleSignIn = async (): Promise<{ user: User; accessToken: string 
     }
     cachedAccessToken = credential.accessToken;
     return { user: result.user, accessToken: cachedAccessToken };
+  } catch (err) {
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: unknown }).code)
+        : '';
+    if (code === 'auth/unauthorized-domain') {
+      const host =
+        typeof window !== 'undefined' && window.location?.hostname
+          ? window.location.hostname
+          : 'this domain';
+      throw new Error(
+        `"${host}" is not listed in Firebase Authorized Domains yet. Add it in Firebase Console → Authentication → Settings → Authorized domains, or use Export Apps Script (.gs) without signing in.`
+      );
+    }
+    if (code === 'auth/popup-blocked') {
+      throw new Error(
+        'Your browser blocked the Google sign-in pop-up. Allow pop-ups for this site and try again.'
+      );
+    }
+    if (code === 'auth/popup-closed-by-user') {
+      throw new Error('Google sign-in pop-up was closed before finishing.');
+    }
+    throw err;
   } finally {
     isSigningIn = false;
   }

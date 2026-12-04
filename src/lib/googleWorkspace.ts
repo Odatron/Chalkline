@@ -114,21 +114,45 @@ export async function createGoogleQuiz(
 
   const questionRequests: Array<Record<string, unknown>> = [];
 
+  const cleanSingleLine = (val: string) =>
+    (val ?? '')
+      .replace(/[\r\n\t]+/g, ' ')
+      .replace(/[\u0000-\u001F\u007F]/g, '')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+
   quiz.questions.forEach((q, idx) => {
     const isChoice = q.type === 'multiple_choice' || q.type === 'checkbox';
-    const uniqueOptions = isChoice
-      ? Array.from(new Set(q.options.map((o) => o.trim()).filter(Boolean)))
-      : [];
+    const seenOpts = new Set<string>();
+    const uniqueOptions: string[] = [];
+    if (isChoice) {
+      for (const rawOpt of q.options) {
+        const cleaned = cleanSingleLine(rawOpt);
+        if (!cleaned) continue;
+        const key = cleaned.toLowerCase();
+        if (seenOpts.has(key)) continue;
+        seenOpts.add(key);
+        uniqueOptions.push(cleaned);
+      }
+    }
     const safeOptions =
       isChoice && uniqueOptions.length < 2
         ? ['Option A', 'Option B']
         : uniqueOptions;
 
-    const validCorrect = isChoice
-      ? q.correctAnswers.filter((a) => safeOptions.includes(a))
+    const normalizedAnswerSet = new Set(
+      q.correctAnswers.map((a) => cleanSingleLine(a).toLowerCase()).filter(Boolean)
+    );
+
+    let validCorrect = isChoice
+      ? safeOptions.filter((opt) => normalizedAnswerSet.has(opt.toLowerCase()))
       : q.type === 'short_answer'
-      ? q.correctAnswers.map((a) => a.trim()).filter(Boolean)
+      ? q.correctAnswers.map((a) => cleanSingleLine(a)).filter(Boolean)
       : [];
+
+    if (q.type === 'multiple_choice' && validCorrect.length > 1) {
+      validCorrect = [validCorrect[0]];
+    }
 
     const questionObj: Record<string, unknown> = {
       required: q.required,
@@ -158,7 +182,7 @@ export async function createGoogleQuiz(
 
     if (q.type === 'paragraph' && q.feedbackCorrect?.trim()) {
       grading.generalFeedback = { text: q.feedbackCorrect.trim() };
-    } else {
+    } else if (validCorrect.length > 0 || q.type === 'short_answer') {
       if (q.feedbackCorrect?.trim()) {
         grading.whenRight = { text: q.feedbackCorrect.trim() };
       }
@@ -172,7 +196,7 @@ export async function createGoogleQuiz(
     questionRequests.push({
       createItem: {
         item: {
-          title: q.prompt.trim() || `Question ${idx + 1}`,
+          title: cleanSingleLine(q.prompt) || `Question ${idx + 1}`,
           questionItem: {
             question: questionObj,
           },
