@@ -58,18 +58,18 @@ export const ScriptLibraryView: React.FC<ScriptLibraryViewProps> = ({
   };
 
   return (
-    <div className="mx-auto max-w-5xl space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#E2E8F0] pb-5">
+    <div className="mx-auto max-w-5xl space-y-5 sm:space-y-6">
+      <div className="flex flex-col gap-3 border-b border-[#E2E8F0] pb-4 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between sm:gap-4 sm:pb-5">
         <div>
-          <p className="text-xs font-medium text-[#64748B]">
+          <p className="text-xs font-medium leading-relaxed text-[#64748B]">
             Stored locally in your browser · Zero cloud accounts or paid API keys
           </p>
-          <h1 className="mt-1 text-2xl font-bold tracking-tight text-[#0F172A]">
+          <h1 className="mt-1 text-xl font-bold tracking-tight text-[#0F172A] sm:text-2xl">
             Saved Google Apps Scripts
           </h1>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1 rounded-lg bg-[#F1F5F9] p-1">
+        <div className="flex w-full items-center gap-1 overflow-x-auto rounded-lg bg-[#F1F5F9] p-1 sm:w-auto sm:overflow-visible">
           {(
             [
               ['all', `All (${scripts.length})`],
@@ -83,7 +83,7 @@ export const ScriptLibraryView: React.FC<ScriptLibraryViewProps> = ({
               key={tab}
               type="button"
               onClick={() => setFilter(tab)}
-              className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+              className={`min-h-[36px] rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 sm:min-h-0 ${
                 filter === tab
                   ? 'bg-white text-[#0F172A] shadow-xs'
                   : 'text-[#64748B] hover:text-[#0F172A]'
@@ -96,7 +96,7 @@ export const ScriptLibraryView: React.FC<ScriptLibraryViewProps> = ({
       </div>
 
       {visible.length === 0 ? (
-        <div className="rounded-xl border border-[#E2E8F0] bg-white px-6 py-12 text-center">
+        <div className="rounded-xl border border-[#E2E8F0] bg-white px-5 py-10 text-center sm:px-6 sm:py-12">
           <Code2 className="mx-auto h-7 w-7 text-[#94A3B8]" />
           <h2 className="mt-3 text-base font-semibold text-[#0F172A]">
             No saved scripts yet
@@ -104,18 +104,18 @@ export const ScriptLibraryView: React.FC<ScriptLibraryViewProps> = ({
           <p className="mx-auto mt-1 max-w-md text-sm text-[#64748B]">
             Export any Quiz, Slide Deck, Worksheet, Lesson Plan, or Google Drive plan as a Google Apps Script (.gs) and click Save to Library to keep reusable copies here.
           </p>
-          <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+          <div className="mt-5 flex flex-col items-stretch justify-center gap-2.5 sm:flex-row sm:flex-wrap sm:items-center">
             <button
               type="button"
               onClick={() => onNavigate('studio')}
-              className="inline-flex h-10 items-center rounded-lg bg-[#1E5641] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#164232]"
+              className="inline-flex h-11 items-center justify-center rounded-lg bg-[#1E5641] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#164232] sm:h-10"
             >
               Open Content Studio
             </button>
             <button
               type="button"
               onClick={() => onNavigate('drive')}
-              className="inline-flex h-10 items-center rounded-lg border border-[#CBD5E1] bg-white px-4 text-xs font-semibold text-[#0F172A] transition-colors hover:bg-[#F8FAFC]"
+              className="inline-flex h-11 items-center justify-center rounded-lg border border-[#CBD5E1] bg-white px-4 text-xs font-semibold text-[#0F172A] transition-colors hover:bg-[#F8FAFC] sm:h-10"
             >
               Open Drive Organizer
             </button>
@@ -126,8 +126,8 @@ export const ScriptLibraryView: React.FC<ScriptLibraryViewProps> = ({
           {visible.map((script) => {
             const expanded = expandedId === script.id;
             return (
-              <div key={script.id} className="p-5">
-                <div className="flex flex-wrap items-start justify-between gap-4">
+              <div key={script.id} className="p-4 sm:p-5">
+                <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between sm:gap-4">
                   <div className="min-w-0 flex-1">
                     <p className="text-xs text-[#64748B]">
                       {CATEGORY_LABELS[script.category] || 'Google Apps Script'}
@@ -146,14 +146,14 @@ export const ScriptLibraryView: React.FC<ScriptLibraryViewProps> = ({
                     <button
                       type="button"
                       onClick={() => setExpandedId(expanded ? null : script.id)}
-                      className="inline-flex h-9 items-center rounded-lg border border-[#CBD5E1] bg-white px-3 text-xs font-semibold text-[#334155] hover:bg-[#F8FAFC] whitespace-nowrap shrink-0"
+                      className="inline-flex h-10 flex-1 items-center justify-center rounded-lg border border-[#CBD5E1] bg-white px-3 text-xs font-semibold text-[#334155] hover:bg-[#F8FAFC] whitespace-nowrap shrink-0 sm:h-9 sm:flex-initial"
                     >
                       {expanded ? 'Hide Code' : 'View Code'}
                     </button>
                     <button
                       type="button"
                       onClick={() => void handleCopy(script)}
-                      className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#1E5641] px-3 text-xs font-semibold text-white hover:bg-[#164232] whitespace-nowrap shrink-0"
+                      className="inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#1E5641] px-3 text-xs font-semibold text-white hover:bg-[#164232] whitespace-nowrap shrink-0 sm:h-9 sm:flex-initial"
                     >
                       {copiedId === script.id ? (
                         <Check className="h-3.5 w-3.5" />
@@ -166,17 +166,17 @@ export const ScriptLibraryView: React.FC<ScriptLibraryViewProps> = ({
                       type="button"
                       onClick={() => handleDownload(script)}
                       aria-label="Download script"
-                      className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[#CBD5E1] bg-white text-[#334155] hover:bg-[#F8FAFC]"
+                      className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-[#CBD5E1] bg-white text-[#334155] hover:bg-[#F8FAFC] sm:h-9 sm:w-9"
                     >
-                      <Download className="h-3.5 w-3.5" />
+                      <Download className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
                     </button>
                     <button
                       type="button"
                       onClick={() => onDeleteScript(script.id)}
                       aria-label="Delete saved script"
-                      className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-[#64748B] hover:bg-[#FEF2F2] hover:text-[#DC2626]"
+                      className="inline-flex h-10 w-10 items-center justify-center rounded-lg text-[#64748B] hover:bg-[#FEF2F2] hover:text-[#DC2626] sm:h-9 sm:w-9"
                     >
-                      <Trash2 className="h-3.5 w-3.5" />
+                      <Trash2 className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
                     </button>
                   </div>
                 </div>

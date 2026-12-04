@@ -29,16 +29,17 @@ export const ConfirmActionModal: React.FC<ConfirmActionModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F172A]/45 p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-[#0F172A]/45 p-0 sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="confirm-action-title"
     >
-      <div className="w-full max-w-lg rounded-xl border border-[#E2E8F0] bg-white p-6 shadow-xl">
+      <div className="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-t-2xl border border-[#E2E8F0] bg-white p-5 shadow-xl pb-safe sm:rounded-xl sm:p-6">
+        <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-[#CBD5E1] sm:hidden" aria-hidden="true" />
         <div className="flex items-start justify-between gap-4">
           <h2
             id="confirm-action-title"
-            className="text-lg font-semibold text-[#0F172A]"
+            className="text-base font-semibold text-[#0F172A] sm:text-lg"
           >
             {config.title}
           </h2>
@@ -47,7 +48,7 @@ export const ConfirmActionModal: React.FC<ConfirmActionModalProps> = ({
             disabled={isRunning}
             onClick={onClose}
             aria-label="Close confirmation dialog"
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-[#64748B] hover:bg-[#F1F5F9] hover:text-[#0F172A] disabled:opacity-40"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[#64748B] hover:bg-[#F1F5F9] hover:text-[#0F172A] disabled:opacity-40 sm:h-8 sm:w-8"
           >
             <X className="h-4 w-4" />
           </button>
@@ -72,12 +73,12 @@ export const ConfirmActionModal: React.FC<ConfirmActionModalProps> = ({
           <p className="leading-relaxed">{config.safetyNote}</p>
         </div>
 
-        <div className="mt-6 flex items-center justify-end gap-2.5">
+        <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-end sm:gap-2.5">
           <button
             type="button"
             disabled={isRunning}
             onClick={onClose}
-            className="inline-flex h-10 items-center rounded-lg border border-[#CBD5E1] bg-white px-4 text-sm font-medium text-[#334155] transition-colors hover:bg-[#F8FAFC] disabled:opacity-50 whitespace-nowrap shrink-0"
+            className="inline-flex h-11 w-full items-center justify-center rounded-lg border border-[#CBD5E1] bg-white px-4 text-sm font-medium text-[#334155] transition-colors hover:bg-[#F8FAFC] disabled:opacity-50 whitespace-nowrap shrink-0 sm:h-10 sm:w-auto"
           >
             Cancel
           </button>
@@ -85,7 +86,7 @@ export const ConfirmActionModal: React.FC<ConfirmActionModalProps> = ({
             type="button"
             disabled={isRunning}
             onClick={() => void handleConfirm()}
-            className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#1E5641] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#164232] disabled:opacity-60 whitespace-nowrap shrink-0"
+            className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-[#1E5641] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#164232] disabled:opacity-60 whitespace-nowrap shrink-0 sm:h-10 sm:w-auto"
           >
             {isRunning && <Loader2 className="h-4 w-4 animate-spin" />}
             <span>{isRunning ? 'Working...' : config.confirmLabel}</span>

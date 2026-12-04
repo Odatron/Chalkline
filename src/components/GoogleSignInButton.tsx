@@ -4,19 +4,21 @@ interface GoogleSignInButtonProps {
   onClick: () => void;
   disabled?: boolean;
   label?: string;
+  mobileLabel?: string;
 }
 
 export const GoogleSignInButton: React.FC<GoogleSignInButtonProps> = ({
   onClick,
   disabled = false,
   label = 'Sign in with Google',
+  mobileLabel = 'Sign in',
 }) => {
   return (
     <button
       type="button"
       onClick={onClick}
       disabled={disabled}
-      className="inline-flex h-10 items-center gap-2.5 rounded-lg border border-[#CBD5E1] bg-white px-4 text-sm font-medium text-[#0F172A] transition-colors hover:bg-[#F8FAFC] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1E5641] disabled:opacity-60 whitespace-nowrap shrink-0"
+      className="inline-flex h-10 min-h-[40px] items-center gap-2 rounded-lg border border-[#CBD5E1] bg-white px-3 sm:px-4 text-xs sm:text-sm font-medium text-[#0F172A] transition-colors hover:bg-[#F8FAFC] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1E5641] disabled:opacity-60 whitespace-nowrap shrink-0"
     >
       <svg
         xmlns="http://www.w3.org/2000/svg"
@@ -41,7 +43,8 @@ export const GoogleSignInButton: React.FC<GoogleSignInButtonProps> = ({
           d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
         />
       </svg>
-      <span>{label}</span>
+      <span className="sm:hidden">{mobileLabel}</span>
+      <span className="hidden sm:inline">{label}</span>
     </button>
   );
 };

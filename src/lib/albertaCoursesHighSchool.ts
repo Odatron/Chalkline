@@ -2583,4 +2583,205 @@ export const ALBERTA_HIGH_SCHOOL_COURSES: AlbertaCourse[] = [
       },
     ],
   },
+  {
+    id: 'ab_cts_cos',
+    name: 'Cosmetology (CTS COS 10 / 20 / 30)',
+    gradeLabel: 'Grades 10–12',
+    band: 'high_school',
+    subject: 'CTS (Career & Tech)',
+    examNote:
+      'Alberta CTS Cosmetology (COS) pathway: emphasize Alberta salon health & safety standards, infection control, client consultation, and industry-accurate terminology.',
+    units: [
+      {
+        title: 'COS1010: Personal & Professional Practices (Intro)',
+        outcomes: [
+          'Personal grooming, professional image as communication, workplace ergonomics, and salon etiquette',
+          'Alberta health & safety regulations, infection control, cleaning vs. disinfection vs. sterilization, and WHMIS',
+          'Workplace ethics, basic client consultation, and exploring cosmetology & apprenticeship career pathways',
+        ],
+      },
+      {
+        title: 'COS1020: Long Hair Design 1 (Intro)',
+        outcomes: [
+          'Safe hair handling, brushing, combing, sectioning, parting, and thermal/styling tool safety',
+          'Foundational long hair design techniques: braids, ropes, knots, twists, and basic finishing methods',
+        ],
+      },
+      {
+        title: 'COS2000: Salon Design (Intermediate)',
+        outcomes: [
+          'Salon floor-plan layout, workstation ergonomics, lighting, ventilation, and efficient client traffic flow',
+          'Planning reception, dispensary, shampoo, and styling areas in compliance with Alberta health & safety codes',
+        ],
+      },
+      {
+        title: 'COS2010: Long Hair Design 2 (Intermediate)',
+        outcomes: [
+          'Applying design elements & principles (balance, proportion, line, texture) and facial shape analysis to styling',
+          'Intermediate long hair construction: multi-strand braids, pinning, backcombing, curls, and structured updos',
+        ],
+      },
+      {
+        title: 'COS2210: Client Services & Sales 1 (Intermediate)',
+        outcomes: [
+          'Conducting structured client consultations, active listening, appointment scheduling, and client record cards',
+          'Matching retail hair-care products to client needs, ethical product recommendations, and point-of-sale service',
+        ],
+      },
+      {
+        title: 'COS3000: The Science of Cosmetology (Advanced)',
+        outcomes: [
+          'Human anatomy & physiology for cosmetology: integumentary, skeletal, muscular, circulatory, and nervous systems',
+          'Hair histology (cuticle, cortex, medulla), growth cycle (anagen, catagen, telogen), porosity, elasticity, and scalp disorders',
+          'Cosmetology chemistry: pH scale, chemical bonds (hydrogen, salt, disulfide), and evaluating product ingredients safely',
+        ],
+      },
+      {
+        title: 'COS3010: Professional Relationships (Advanced)',
+        outcomes: [
+          'Cosmetology industry sectors, current trends, Alberta Apprenticeship (AIT) pathways, and career transition planning',
+          'Professional conduct, salon team dynamics, conflict resolution, workplace legislation, and portfolio development',
+        ],
+      },
+      {
+        title: 'COS3020: Long Hair Design 3 (Advanced)',
+        outcomes: [
+          'Designing and executing complex symmetrical and asymmetrical long hair graphics for formal, bridal, and editorial looks',
+          'Integrating hairpieces/ornaments, creative texture manipulation, and adapting designs to client hair density and features',
+        ],
+      },
+      {
+        title: 'COS3280: Client Services & Sales 2 (Advanced)',
+        outcomes: [
+          'Advanced salon operations, client retention strategies, service recovery, and professional handling of client feedback',
+          'Merchandising, inventory management, service booking efficiency, and ethical salon sales leadership',
+        ],
+      },
+      {
+        title: 'Hair & Scalp Care, Cutting & Chemical Services (COS / HSA Pathway)',
+        outcomes: [
+          'Hair & scalp analysis, proper draping, shampooing, conditioning treatments, and wet/thermal styling foundations',
+          'Haircutting fundamentals: head form reference points, elevation/overdirection angles, shear/razor/clipper safety',
+          'Chemical texturizing (permanent waving/relaxing) and hair colour theory: strand/patch testing and safe processing',
+        ],
+      },
+      {
+        title: 'COS Projects & Practicum (COS1910 / 2910–2950 / 3910–3950)',
+        outcomes: [
+          'Planning, executing, and evaluating self-directed cosmetology projects aligned to personal career goals',
+          'Demonstrating workplace readiness, sanitation compliance, time management, and client service logs in practicum settings',
+        ],
+      },
+    ],
+  },
+  {
+    id: 'ab_cts_est',
+    name: 'Esthetics (CTS EST 10 / 20 / 30)',
+    gradeLabel: 'Grades 10–12',
+    band: 'high_school',
+    subject: 'CTS (Career & Tech)',
+    examNote:
+      'Alberta CTS Esthetics (EST) pathway: emphasize skin/nail anatomy, contraindications, Alberta Personal Services infection control standards, and client consultation.',
+    units: [
+      {
+        title: 'EST1020 & EST1025: Skin Care Practices & Client Services (Intro)',
+        outcomes: [
+          'Basic structures and functions of human skin (epidermis, dermis, subcutaneous tissue, sebaceous & sudoriferous glands)',
+          'Analyzing skin types (normal, dry, oily, combination, sensitive) and identifying common conditions & contraindications',
+          'Performing foundational skin care routines (cleansing, toning, exfoliating, moisturizing, UV protection) and client home-care advice',
+        ],
+      },
+      {
+        title: 'EST1070: Manicuring 1 (Intro)',
+        outcomes: [
+          'Natural nail anatomy (plate, bed, matrix, cuticle, lunula), nail shapes, and recognizing nail disorders/contraindications',
+          'Sanitation and disinfection of implements, safe cuticle care, nail filing/shaping, hand massage, and plain manicure polish',
+        ],
+      },
+      {
+        title: 'EST1140: Theatrical Make-up 1 (Intro)',
+        outcomes: [
+          'Foundations of theatrical make-up design, stage lighting & colour theory, and strict cosmetic hygiene/sanitation',
+          'Basic character make-up application: highlight/shadow contouring, age lines, and safe skin prep & removal',
+        ],
+      },
+      {
+        title: 'EST2030 & EST2035: Facials & Client Services (Intermediate)',
+        outcomes: [
+          'Client intake forms, comprehensive skin analysis (magnifying lamp), screening contraindications, and customizing treatment plans',
+          'Complete facial protocol: cleansing, exfoliation, safe steaming, facial massage movements (effleurage, petrissage, tapotement), masks, and finishing care',
+        ],
+      },
+      {
+        title: 'EST2050 & EST2055: Make-up & Client Services (Intermediate)',
+        outcomes: [
+          'Facial proportions, skin undertones, colour harmony, cosmetic product chemistry, and single-use/sanitized applicator protocols',
+          'Executing day, evening, bridal, and corrective make-up applications tailored to client preferences and lighting',
+        ],
+      },
+      {
+        title: 'EST2070, EST2075 & EST2090: Manicuring 2–3 & Nail Art (Intermediate)',
+        outcomes: [
+          'Intermediate manicuring services: paraffin/hot-oil hand treatments, French polish, arm/hand massage, and client consultations',
+          'Nail art design principles, freehand line work, dotting/blending techniques, embellishments, and durable topcoat sealing',
+        ],
+      },
+      {
+        title: 'EST2140: Theatrical Make-up 2 (Intermediate)',
+        outcomes: [
+          'Script analysis, character make-up charts, and intermediate 3D techniques using wax, liquid latex, and crepe hair',
+          'Creating realistic stage effects (bruises, scars, period/fantasy designs) with safe adhesive application and skin aftercare',
+        ],
+      },
+      {
+        title: 'EST3010 & EST3030: Spa Awareness & Body Therapy (Advanced)',
+        outcomes: [
+          'Spa industry categories, wellness philosophies, client ambiance, Alberta Personal Services health regulations, and spa operations',
+          'Body therapy treatments: body exfoliation/scrubs, body wraps, hydrotherapy safety, contraindications, and professional draping',
+        ],
+      },
+      {
+        title: 'EST3040 & EST3045: Hair Removal & Client Services (Advanced)',
+        outcomes: [
+          'Hair growth phases, temporary epilation methods (hard wax, soft strip wax, sugaring, tweezing), and eyebrow mapping/shaping',
+          'Wax temperature checks, strict sanitation (no double-dipping), skin contraindications, and calming post-epilation aftercare',
+        ],
+      },
+      {
+        title: 'EST3060: Facial & Body Adornment (Advanced)',
+        outcomes: [
+          'Lash & brow tinting, lash enhancement fundamentals, temporary body art (henna/airbrush), and allergy patch-testing protocols',
+          'Client consultation, eye/skin safety precautions, infection control, and maintenance aftercare instructions',
+        ],
+      },
+      {
+        title: 'EST3070 & EST3075: Pedicuring & Client Services (Advanced)',
+        outcomes: [
+          'Lower-leg & foot anatomy, common foot/nail conditions, diabetic & circulatory contraindications, and footbath disinfection',
+          'Complete pedicure procedure: foot soak, exfoliation/callus care, safe nail trimming, cuticle work, lower-leg massage, and polish',
+        ],
+      },
+      {
+        title: 'EST3090, EST3100 & EST3105: Nail Enhancements — Gel, Acrylic & Client Services (Advanced)',
+        outcomes: [
+          'Nail enhancement chemistry (UV/LED gels, liquid monomer & polymer powder), ventilation/SDS safety, and natural nail prep',
+          'Tip/form application, building proper apex/arch structure, safe e-file/hand filing, fills/rebalancing, and damage-free removal',
+        ],
+      },
+      {
+        title: 'EST3115, EST3140–3145 & EST3150: Advanced Client Services, Theatrical Make-up 3–4 & Competition',
+        outcomes: [
+          'Delivering comprehensive multi-service esthetics appointments with professional timing, charting, and client communication',
+          'Advanced theatrical make-up production (EST3140/3145) and Skills Alberta / competition esthetics standards (EST3150)',
+        ],
+      },
+      {
+        title: 'EST Projects & Practicum (EST1910 / 2910–2950 / 3910–3950)',
+        outcomes: [
+          'Planning, executing, and evaluating self-directed esthetics projects and work-experience practicum competencies',
+          'Documenting client service hours, Alberta infection-control compliance, and career/spa portfolio materials',
+        ],
+      },
+    ],
+  },
 ];

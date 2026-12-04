@@ -850,14 +850,14 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
   const currentReply = replyByFormat[format];
 
   return (
-    <div className="mx-auto max-w-5xl space-y-6">
+    <div className="mx-auto max-w-5xl space-y-5 sm:space-y-6">
       {/* Header */}
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#E2E8F0] pb-5">
+      <div className="flex flex-col gap-3 border-b border-[#E2E8F0] pb-4 sm:flex-row sm:items-end sm:justify-between sm:gap-4 sm:pb-5">
         <div>
-          <p className="text-xs font-medium text-[#64748B]">
+          <p className="text-xs font-medium leading-relaxed text-[#64748B]">
             1. Build Curriculum Prompt · 2. Run in Free AI Chat · 3. Convert to Classroom Content
           </p>
-          <h1 className="mt-1 text-2xl font-bold tracking-tight text-[#0F172A]">
+          <h1 className="mt-1 text-xl font-bold tracking-tight text-[#0F172A] sm:text-2xl">
             Content Studio
           </h1>
         </div>
@@ -865,7 +865,7 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
         <button
           type="button"
           onClick={handleStartBlank}
-          className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-3.5 text-xs font-semibold text-[#0F172A] transition-colors hover:bg-[#F8FAFC] whitespace-nowrap shrink-0"
+          className="inline-flex h-11 w-full items-center justify-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-3.5 text-xs font-semibold text-[#0F172A] transition-colors hover:bg-[#F8FAFC] whitespace-nowrap shrink-0 sm:h-9 sm:w-auto"
         >
           <Plus className="h-3.5 w-3.5" />
           <span>Start Blank {activeFormatMeta.label.split(' ')[0]}</span>
@@ -873,7 +873,7 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
       </div>
 
       {/* Format Picker */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4" role="tablist" aria-label="Content format">
+      <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4" role="tablist" aria-label="Content format">
         {FORMAT_META.map((item) => {
           const Icon = item.icon;
           const active = format === item.id;
@@ -892,7 +892,7 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
                 setFormat(item.id);
                 setParseError(null);
               }}
-              className={`flex flex-col items-start rounded-xl border p-3.5 text-left transition-colors ${
+              className={`flex min-h-[84px] flex-col items-start rounded-xl border p-3 text-left transition-colors sm:p-3.5 ${
                 active
                   ? 'border-[#1E5641] bg-[#EFF7F3]'
                   : 'border-[#E2E8F0] bg-white hover:border-[#CBD5E1] hover:bg-[#F8FAFC]'
@@ -917,15 +917,15 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
               >
                 {item.label}
               </span>
-              <span className="mt-0.5 text-[11px] text-[#64748B]">{item.outputHint}</span>
+              <span className="mt-0.5 text-[11px] leading-snug text-[#64748B]">{item.outputHint}</span>
             </button>
           );
         })}
       </div>
 
       {/* STEP 1 · BUILD PROMPT */}
-      <section className="rounded-xl border border-[#E2E8F0] bg-white p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+      <section className="space-y-4 rounded-xl border border-[#E2E8F0] bg-white p-4 sm:p-5">
+        <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
           <div>
             <p className="text-[11px] font-semibold uppercase tracking-wide text-[#1E5641]">
               Step 1 · Configure Your Prompt
@@ -935,7 +935,7 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
             </h2>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1 rounded-lg bg-[#F1F5F9] p-1">
+          <div className="grid w-full grid-cols-4 gap-1 rounded-lg bg-[#F1F5F9] p-1 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
             {(
               [
                 ['elementary', 'K–6'],
@@ -948,7 +948,7 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
                 key={b}
                 type="button"
                 onClick={() => handleBandChange(b)}
-                className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                className={`flex min-h-[38px] items-center justify-center rounded-md px-2 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 sm:min-h-0 sm:px-2.5 sm:py-1 ${
                   band === b
                     ? 'bg-white text-[#0F172A] shadow-xs'
                     : 'text-[#64748B] hover:text-[#0F172A]'
@@ -972,7 +972,7 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
                 value={customCourse}
                 onChange={(e) => setCustomCourse(e.target.value)}
                 placeholder="e.g., CTS Foods, Band 8, French 9"
-                className="mt-1 h-9 w-full rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-3 text-xs text-[#0F172A] focus:border-[#1E5641] focus:bg-white focus:outline-none"
+                className="mt-1 h-11 w-full rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-3 text-xs text-[#0F172A] focus:border-[#1E5641] focus:bg-white focus:outline-none sm:h-9"
               />
             </div>
             <div>
@@ -982,7 +982,7 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
                 value={customGrade}
                 onChange={(e) => setCustomGrade(e.target.value)}
                 placeholder="e.g., Grade 8"
-                className="mt-1 h-9 w-full rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-3 text-xs text-[#0F172A] focus:border-[#1E5641] focus:bg-white focus:outline-none"
+                className="mt-1 h-11 w-full rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-3 text-xs text-[#0F172A] focus:border-[#1E5641] focus:bg-white focus:outline-none sm:h-9"
               />
             </div>
             <div>
@@ -992,7 +992,7 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
                 value={customUnit}
                 onChange={(e) => setCustomUnit(e.target.value)}
                 placeholder="e.g., Kitchen Safety & Sanitation"
-                className="mt-1 h-9 w-full rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-3 text-xs text-[#0F172A] focus:border-[#1E5641] focus:bg-white focus:outline-none"
+                className="mt-1 h-11 w-full rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-3 text-xs text-[#0F172A] focus:border-[#1E5641] focus:bg-white focus:outline-none sm:h-9"
               />
             </div>
           </div>
@@ -1006,7 +1006,7 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
                 id="studio-subject"
                 value={subjectFilter}
                 onChange={(e) => handleSubjectFilterChange(e.target.value)}
-                className="mt-1 h-9 w-full rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-2.5 text-xs font-medium text-[#0F172A] focus:border-[#1E5641] focus:bg-white focus:outline-none"
+                className="mt-1 h-11 w-full rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-2.5 text-xs font-medium text-[#0F172A] focus:border-[#1E5641] focus:bg-white focus:outline-none sm:h-9"
               >
                 <option value="all">All Subjects</option>
                 {availableSubjects.map((subj) => (
@@ -1025,7 +1025,7 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
                 id="studio-course"
                 value={courseId}
                 onChange={(e) => handleCourseChange(e.target.value)}
-                className="mt-1 h-9 w-full rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-2.5 text-xs font-medium text-[#0F172A] focus:border-[#1E5641] focus:bg-white focus:outline-none"
+                className="mt-1 h-11 w-full rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-2.5 text-xs font-medium text-[#0F172A] focus:border-[#1E5641] focus:bg-white focus:outline-none sm:h-9"
               >
                 {subjectFilter === 'all'
                   ? groupedBandCourses.map(([subj, courses]) => (
@@ -1053,7 +1053,7 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
                 id="studio-unit"
                 value={unitName}
                 onChange={(e) => setUnitName(e.target.value)}
-                className="mt-1 h-9 w-full rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-2.5 text-xs font-medium text-[#0F172A] focus:border-[#1E5641] focus:bg-white focus:outline-none"
+                className="mt-1 h-11 w-full rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-2.5 text-xs font-medium text-[#0F172A] focus:border-[#1E5641] focus:bg-white focus:outline-none sm:h-9"
               >
                 {(selectedCourse ? getCourseUnitTitles(selectedCourse) : []).map((u) => (
                   <option key={u} value={u}>
@@ -1077,30 +1077,30 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
                   ({selectedOutcomes.length} of {unitOutcomes.length} selected)
                 </span>
               </p>
-              <div className="flex items-center gap-3 text-[11px]">
+              <div className="flex items-center gap-3 text-xs sm:text-[11px]">
                 <button
                   type="button"
                   onClick={() => setSelectedOutcomes(unitOutcomes)}
-                  className="font-semibold text-[#1E5641] hover:underline"
+                  className="py-1 font-semibold text-[#1E5641] hover:underline sm:py-0"
                 >
                   Select All
                 </button>
                 <button
                   type="button"
                   onClick={() => setSelectedOutcomes([])}
-                  className="font-medium text-[#64748B] hover:text-[#0F172A] hover:underline"
+                  className="py-1 font-medium text-[#64748B] hover:text-[#0F172A] hover:underline sm:py-0"
                 >
                   Clear
                 </button>
               </div>
             </div>
-            <div className="mt-2.5 max-h-64 overflow-y-auto pr-1 grid grid-cols-1 gap-2 md:grid-cols-2">
+            <div className="mt-2.5 grid max-h-64 grid-cols-1 gap-2 overflow-y-auto pr-1 md:grid-cols-2">
               {unitOutcomes.map((outcome) => {
                 const checked = selectedOutcomes.includes(outcome);
                 return (
                   <label
                     key={outcome}
-                    className={`flex cursor-pointer items-start gap-2 rounded-md border px-2.5 py-2 text-xs leading-snug transition-colors ${
+                    className={`flex min-h-[44px] cursor-pointer items-start gap-2.5 rounded-md border px-3 py-2.5 text-xs leading-snug transition-colors sm:min-h-0 sm:gap-2 sm:px-2.5 sm:py-2 ${
                       checked
                         ? 'border-[#B7D7C7] bg-[#EFF7F3]/80 text-[#0F172A]'
                         : 'border-[#E2E8F0] bg-white text-[#475569] hover:border-[#CBD5E1]'
@@ -1110,7 +1110,7 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
                       type="checkbox"
                       checked={checked}
                       onChange={() => toggleOutcome(outcome)}
-                      className="mt-0.5 h-3.5 w-3.5 shrink-0 rounded accent-[#1E5641]"
+                      className="mt-0.5 h-4 w-4 shrink-0 rounded accent-[#1E5641] sm:h-3.5 sm:w-3.5"
                     />
                     <span>{outcome}</span>
                   </label>
@@ -1130,7 +1130,7 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
               id="studio-reading"
               value={readingLevel}
               onChange={(e) => setReadingLevel(e.target.value)}
-              className="mt-1 h-9 w-full rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-2.5 text-xs text-[#0F172A] focus:border-[#1E5641] focus:bg-white focus:outline-none"
+              className="mt-1 h-11 w-full rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-2.5 text-xs text-[#0F172A] focus:border-[#1E5641] focus:bg-white focus:outline-none sm:h-9"
             >
               {READING_LEVELS.map((r) => (
                 <option key={r} value={r}>
@@ -1149,17 +1149,17 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
               value={specificTopicFocus}
               onChange={(e) => setSpecificTopicFocus(e.target.value)}
               placeholder="e.g., Focus on natural selection & Alberta wildlife examples; avoid Punnett squares"
-              className="mt-1 h-9 w-full rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-3 text-xs text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#1E5641] focus:bg-white focus:outline-none"
+              className="mt-1 h-11 w-full rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-3 text-xs text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#1E5641] focus:bg-white focus:outline-none sm:h-9"
             />
           </div>
         </div>
 
         {/* Format-Specific Options */}
-        <div className="rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3.5 space-y-3">
+        <div className="space-y-3 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3.5">
           {format === 'quiz' && (
             <>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
-                <div className="sm:col-span-3">
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-12">
+                <div className="col-span-1 sm:col-span-3">
                   <label htmlFor="quiz-count" className="block text-[11px] font-medium text-[#475569]">
                     Question Count
                   </label>
@@ -1181,10 +1181,10 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
                       }
                     }}
                     onBlur={() => setQuizCount((prev) => Math.max(3, Math.min(50, prev || 10)))}
-                    className="mt-1 h-9 w-full rounded-lg border border-[#CBD5E1] bg-white px-3 font-mono text-xs text-[#0F172A] tabular-nums focus:border-[#1E5641] focus:outline-none"
+                    className="mt-1 h-11 w-full rounded-lg border border-[#CBD5E1] bg-white px-3 font-mono text-xs text-[#0F172A] tabular-nums focus:border-[#1E5641] focus:outline-none sm:h-9"
                   />
                 </div>
-                <div className="sm:col-span-3">
+                <div className="col-span-1 sm:col-span-3">
                   <label htmlFor="quiz-points" className="block text-[11px] font-medium text-[#475569]">
                     Total Quiz Points
                   </label>
@@ -1211,10 +1211,10 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
                       setQuizTotalPoints(clamped);
                       setQuizPointsInput(String(clamped));
                     }}
-                    className="mt-1 h-9 w-full rounded-lg border border-[#CBD5E1] bg-white px-3 font-mono text-xs text-[#0F172A] tabular-nums focus:border-[#1E5641] focus:outline-none"
+                    className="mt-1 h-11 w-full rounded-lg border border-[#CBD5E1] bg-white px-3 font-mono text-xs text-[#0F172A] tabular-nums focus:border-[#1E5641] focus:outline-none sm:h-9"
                   />
                 </div>
-                <div className="sm:col-span-6">
+                <div className="col-span-2 sm:col-span-6">
                   <label htmlFor="quiz-rigor" className="block text-[11px] font-medium text-[#475569]">
                     Cognitive Rigor
                   </label>
@@ -1222,7 +1222,7 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
                     id="quiz-rigor"
                     value={quizRigor}
                     onChange={(e) => setQuizRigor(e.target.value)}
-                    className="mt-1 h-9 w-full rounded-lg border border-[#CBD5E1] bg-white px-2.5 text-xs text-[#0F172A] focus:border-[#1E5641] focus:outline-none"
+                    className="mt-1 h-11 w-full rounded-lg border border-[#CBD5E1] bg-white px-2.5 text-xs text-[#0F172A] focus:border-[#1E5641] focus:outline-none sm:h-9"
                   >
                     {RIGOR_LEVELS.map((r) => (
                       <option key={r} value={r}>
@@ -1233,7 +1233,7 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-[#334155]">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-[#334155] sm:gap-x-5 sm:gap-y-2">
                 {(
                   [
                     ['multiple_choice', 'Multiple Choice'],
@@ -1242,49 +1242,49 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
                     ['paragraph', 'Paragraph'],
                   ] as const
                 ).map(([qt, label]) => (
-                  <label key={qt} className="inline-flex cursor-pointer items-center gap-1.5">
+                  <label key={qt} className="inline-flex min-h-[36px] cursor-pointer items-center gap-2 sm:min-h-0 sm:gap-1.5">
                     <input
                       type="checkbox"
                       checked={quizTypes.includes(qt)}
                       onChange={() => toggleQuizType(qt)}
-                      className="h-3.5 w-3.5 rounded accent-[#1E5641]"
+                      className="h-4 w-4 rounded accent-[#1E5641] sm:h-3.5 sm:w-3.5"
                     />
                     <span>{label}</span>
                   </label>
                 ))}
-                <label className="inline-flex cursor-pointer items-center gap-1.5">
+                <label className="inline-flex min-h-[36px] cursor-pointer items-center gap-2 sm:min-h-0 sm:gap-1.5">
                   <input
                     type="checkbox"
                     checked={includeTrueFalse}
                     onChange={(e) => setIncludeTrueFalse(e.target.checked)}
-                    className="h-3.5 w-3.5 rounded accent-[#1E5641]"
+                    className="h-4 w-4 rounded accent-[#1E5641] sm:h-3.5 sm:w-3.5"
                   />
                   <span>True/False</span>
                 </label>
-                <label className="inline-flex cursor-pointer items-center gap-1.5">
+                <label className="inline-flex min-h-[36px] cursor-pointer items-center gap-2 sm:min-h-0 sm:gap-1.5">
                   <input
                     type="checkbox"
                     checked={scenarioBased}
                     onChange={(e) => setScenarioBased(e.target.checked)}
-                    className="h-3.5 w-3.5 rounded accent-[#1E5641]"
+                    className="h-4 w-4 rounded accent-[#1E5641] sm:h-3.5 sm:w-3.5"
                   />
                   <span>PAT / Diploma Scenarios</span>
                 </label>
-                <label className="inline-flex cursor-pointer items-center gap-1.5">
+                <label className="inline-flex min-h-[36px] cursor-pointer items-center gap-2 sm:min-h-0 sm:gap-1.5">
                   <input
                     type="checkbox"
                     checked={includeFeedback}
                     onChange={(e) => setIncludeFeedback(e.target.checked)}
-                    className="h-3.5 w-3.5 rounded accent-[#1E5641]"
+                    className="h-4 w-4 rounded accent-[#1E5641] sm:h-3.5 sm:w-3.5"
                   />
                   <span>Answer Feedback</span>
                 </label>
-                <label className="inline-flex cursor-pointer items-center gap-1.5">
+                <label className="inline-flex min-h-[36px] cursor-pointer items-center gap-2 sm:min-h-0 sm:gap-1.5">
                   <input
                     type="checkbox"
                     checked={ellFriendly}
                     onChange={(e) => setEllFriendly(e.target.checked)}
-                    className="h-3.5 w-3.5 rounded accent-[#1E5641]"
+                    className="h-4 w-4 rounded accent-[#1E5641] sm:h-3.5 sm:w-3.5"
                   />
                   <span>ELL-Friendly</span>
                 </label>
@@ -1308,7 +1308,7 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
                     onChange={(e) =>
                       setSlideCount(Math.max(3, Math.min(20, Number(e.target.value) || 8)))
                     }
-                    className="mt-1 h-9 w-full rounded-lg border border-[#CBD5E1] bg-white px-3 font-mono text-xs text-[#0F172A] tabular-nums focus:border-[#1E5641] focus:outline-none"
+                    className="mt-1 h-11 w-full rounded-lg border border-[#CBD5E1] bg-white px-3 font-mono text-xs text-[#0F172A] tabular-nums focus:border-[#1E5641] focus:outline-none sm:h-9"
                   />
                 </div>
                 <div className="sm:col-span-9">
@@ -1319,7 +1319,7 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
                     id="slide-style"
                     value={slideStyle}
                     onChange={(e) => setSlideStyle(e.target.value)}
-                    className="mt-1 h-9 w-full rounded-lg border border-[#CBD5E1] bg-white px-2.5 text-xs text-[#0F172A] focus:border-[#1E5641] focus:outline-none"
+                    className="mt-1 h-11 w-full rounded-lg border border-[#CBD5E1] bg-white px-2.5 text-xs text-[#0F172A] focus:border-[#1E5641] focus:outline-none sm:h-9"
                   >
                     {SLIDE_STYLES.map((s) => (
                       <option key={s} value={s}>
@@ -1330,40 +1330,40 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-[#334155]">
-                <label className="inline-flex cursor-pointer items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-[#334155] sm:gap-x-5 sm:gap-y-2">
+                <label className="inline-flex min-h-[36px] cursor-pointer items-center gap-2 sm:min-h-0 sm:gap-1.5">
                   <input
                     type="checkbox"
                     checked={includeSpeakerNotes}
                     onChange={(e) => setIncludeSpeakerNotes(e.target.checked)}
-                    className="h-3.5 w-3.5 rounded accent-[#1E5641]"
+                    className="h-4 w-4 rounded accent-[#1E5641] sm:h-3.5 sm:w-3.5"
                   />
                   <span>Teacher Speaker Notes</span>
                 </label>
-                <label className="inline-flex cursor-pointer items-center gap-1.5">
+                <label className="inline-flex min-h-[36px] cursor-pointer items-center gap-2 sm:min-h-0 sm:gap-1.5">
                   <input
                     type="checkbox"
                     checked={includeChecks}
                     onChange={(e) => setIncludeChecks(e.target.checked)}
-                    className="h-3.5 w-3.5 rounded accent-[#1E5641]"
+                    className="h-4 w-4 rounded accent-[#1E5641] sm:h-3.5 sm:w-3.5"
                   />
                   <span>Check-for-Understanding Slides</span>
                 </label>
-                <label className="inline-flex cursor-pointer items-center gap-1.5">
+                <label className="inline-flex min-h-[36px] cursor-pointer items-center gap-2 sm:min-h-0 sm:gap-1.5">
                   <input
                     type="checkbox"
                     checked={includeExitTicket}
                     onChange={(e) => setIncludeExitTicket(e.target.checked)}
-                    className="h-3.5 w-3.5 rounded accent-[#1E5641]"
+                    className="h-4 w-4 rounded accent-[#1E5641] sm:h-3.5 sm:w-3.5"
                   />
                   <span>Exit Ticket Wrap-Up</span>
                 </label>
-                <label className="inline-flex cursor-pointer items-center gap-1.5">
+                <label className="inline-flex min-h-[36px] cursor-pointer items-center gap-2 sm:min-h-0 sm:gap-1.5">
                   <input
                     type="checkbox"
                     checked={ellFriendly}
                     onChange={(e) => setEllFriendly(e.target.checked)}
-                    className="h-3.5 w-3.5 rounded accent-[#1E5641]"
+                    className="h-4 w-4 rounded accent-[#1E5641] sm:h-3.5 sm:w-3.5"
                   />
                   <span>ELL Vocab Support</span>
                 </label>
@@ -1387,7 +1387,7 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
                     onChange={(e) =>
                       setWorksheetCount(Math.max(4, Math.min(25, Number(e.target.value) || 10)))
                     }
-                    className="mt-1 h-9 w-full rounded-lg border border-[#CBD5E1] bg-white px-3 font-mono text-xs text-[#0F172A] tabular-nums focus:border-[#1E5641] focus:outline-none"
+                    className="mt-1 h-11 w-full rounded-lg border border-[#CBD5E1] bg-white px-3 font-mono text-xs text-[#0F172A] tabular-nums focus:border-[#1E5641] focus:outline-none sm:h-9"
                   />
                 </div>
                 <div className="sm:col-span-9">
@@ -1398,7 +1398,7 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
                     id="ws-preset"
                     value={worksheetPresetId}
                     onChange={(e) => setWorksheetPresetId(e.target.value)}
-                    className="mt-1 h-9 w-full rounded-lg border border-[#CBD5E1] bg-white px-2.5 text-xs text-[#0F172A] focus:border-[#1E5641] focus:outline-none"
+                    className="mt-1 h-11 w-full rounded-lg border border-[#CBD5E1] bg-white px-2.5 text-xs text-[#0F172A] focus:border-[#1E5641] focus:outline-none sm:h-9"
                   >
                     {WORKSHEET_PRESETS.map((p) => (
                       <option key={p.id} value={p.id}>
@@ -1409,31 +1409,31 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-[#334155]">
-                <label className="inline-flex cursor-pointer items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-[#334155] sm:gap-x-5 sm:gap-y-2">
+                <label className="inline-flex min-h-[36px] cursor-pointer items-center gap-2 sm:min-h-0 sm:gap-1.5">
                   <input
                     type="checkbox"
                     checked={includeWordBank}
                     onChange={(e) => setIncludeWordBank(e.target.checked)}
-                    className="h-3.5 w-3.5 rounded accent-[#1E5641]"
+                    className="h-4 w-4 rounded accent-[#1E5641] sm:h-3.5 sm:w-3.5"
                   />
                   <span>Include Word Bank</span>
                 </label>
-                <label className="inline-flex cursor-pointer items-center gap-1.5">
+                <label className="inline-flex min-h-[36px] cursor-pointer items-center gap-2 sm:min-h-0 sm:gap-1.5">
                   <input
                     type="checkbox"
                     checked={includeAnswerKey}
                     onChange={(e) => setIncludeAnswerKey(e.target.checked)}
-                    className="h-3.5 w-3.5 rounded accent-[#1E5641]"
+                    className="h-4 w-4 rounded accent-[#1E5641] sm:h-3.5 sm:w-3.5"
                   />
                   <span>Generate Teacher Answer Key</span>
                 </label>
-                <label className="inline-flex cursor-pointer items-center gap-1.5">
+                <label className="inline-flex min-h-[36px] cursor-pointer items-center gap-2 sm:min-h-0 sm:gap-1.5">
                   <input
                     type="checkbox"
                     checked={ellFriendly}
                     onChange={(e) => setEllFriendly(e.target.checked)}
-                    className="h-3.5 w-3.5 rounded accent-[#1E5641]"
+                    className="h-4 w-4 rounded accent-[#1E5641] sm:h-3.5 sm:w-3.5"
                   />
                   <span>ELL Scaffolds &amp; Sentence Starters</span>
                 </label>
@@ -1452,7 +1452,7 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
                     id="lesson-dur"
                     value={lessonDuration}
                     onChange={(e) => setLessonDuration(Number(e.target.value))}
-                    className="mt-1 h-9 w-full rounded-lg border border-[#CBD5E1] bg-white px-2.5 font-mono text-xs text-[#0F172A] tabular-nums focus:border-[#1E5641] focus:outline-none"
+                    className="mt-1 h-11 w-full rounded-lg border border-[#CBD5E1] bg-white px-2.5 font-mono text-xs text-[#0F172A] tabular-nums focus:border-[#1E5641] focus:outline-none sm:h-9"
                   >
                     {[40, 45, 50, 60, 75, 80, 90].map((m) => (
                       <option key={m} value={m}>
@@ -1469,7 +1469,7 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
                     id="lesson-model"
                     value={lessonModel}
                     onChange={(e) => setLessonModel(e.target.value)}
-                    className="mt-1 h-9 w-full rounded-lg border border-[#CBD5E1] bg-white px-2.5 text-xs text-[#0F172A] focus:border-[#1E5641] focus:outline-none"
+                    className="mt-1 h-11 w-full rounded-lg border border-[#CBD5E1] bg-white px-2.5 text-xs text-[#0F172A] focus:border-[#1E5641] focus:outline-none sm:h-9"
                   >
                     {LESSON_MODELS.map((m) => (
                       <option key={m} value={m}>
@@ -1480,22 +1480,22 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-[#334155]">
-                <label className="inline-flex cursor-pointer items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-[#334155] sm:gap-x-5 sm:gap-y-2">
+                <label className="inline-flex min-h-[36px] cursor-pointer items-center gap-2 sm:min-h-0 sm:gap-1.5">
                   <input
                     type="checkbox"
                     checked={includeDifferentiation}
                     onChange={(e) => setIncludeDifferentiation(e.target.checked)}
-                    className="h-3.5 w-3.5 rounded accent-[#1E5641]"
+                    className="h-4 w-4 rounded accent-[#1E5641] sm:h-3.5 sm:w-3.5"
                   />
                   <span>Differentiation &amp; Extension Plan</span>
                 </label>
-                <label className="inline-flex cursor-pointer items-center gap-1.5">
+                <label className="inline-flex min-h-[36px] cursor-pointer items-center gap-2 sm:min-h-0 sm:gap-1.5">
                   <input
                     type="checkbox"
                     checked={ellFriendly}
                     onChange={(e) => setEllFriendly(e.target.checked)}
-                    className="h-3.5 w-3.5 rounded accent-[#1E5641]"
+                    className="h-4 w-4 rounded accent-[#1E5641] sm:h-3.5 sm:w-3.5"
                   />
                   <span>ELL Language Scaffolds</span>
                 </label>
@@ -1522,14 +1522,17 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-3 text-xs font-semibold text-[#0F172A] transition-colors hover:border-[#1E5641] hover:text-[#1E5641] whitespace-nowrap shrink-0">
+            <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+              <label className="inline-flex h-10 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-3 text-xs font-semibold text-[#0F172A] transition-colors hover:border-[#1E5641] hover:text-[#1E5641] whitespace-nowrap shrink-0 sm:h-8 sm:flex-initial">
                 {isReadingFile ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin text-[#1E5641]" />
                 ) : (
                   <Upload className="h-3.5 w-3.5" />
                 )}
-                <span>{isReadingFile ? 'Reading...' : 'Upload PDF / PPTX / DOCX'}</span>
+                <span className="sm:hidden">{isReadingFile ? 'Reading...' : 'Upload File'}</span>
+                <span className="hidden sm:inline">
+                  {isReadingFile ? 'Reading...' : 'Upload PDF / PPTX / DOCX'}
+                </span>
                 <input
                   type="file"
                   accept=".pdf,.pptx,.docx,.txt,.md,.rtf,application/pdf,text/plain"
@@ -1547,7 +1550,7 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
                 onClick={() =>
                   setSourcePanel((prev) => (prev === 'drive' ? 'closed' : 'drive'))
                 }
-                className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                className={`inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 sm:h-8 sm:flex-initial ${
                   sourcePanel === 'drive'
                     ? 'border-[#1E5641] bg-[#EFF7F3] text-[#164232]'
                     : 'border-[#CBD5E1] bg-white text-[#0F172A] hover:bg-[#F8FAFC]'
@@ -1562,7 +1565,7 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
                 onClick={() =>
                   setSourcePanel((prev) => (prev === 'paste' ? 'closed' : 'paste'))
                 }
-                className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                className={`inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 sm:h-8 sm:flex-initial ${
                   sourcePanel === 'paste'
                     ? 'border-[#1E5641] bg-[#EFF7F3] text-[#164232]'
                     : 'border-[#CBD5E1] bg-white text-[#0F172A] hover:bg-[#F8FAFC]'
@@ -1581,9 +1584,9 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
                     setSourceError(null);
                   }}
                   aria-label="Remove attached source material"
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#64748B] hover:bg-[#FEF2F2] hover:text-[#DC2626]"
+                  className="inline-flex h-10 w-10 items-center justify-center rounded-lg text-[#64748B] hover:bg-[#FEF2F2] hover:text-[#DC2626] sm:h-8 sm:w-8"
                 >
-                  <X className="h-3.5 w-3.5" />
+                  <X className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
                 </button>
               )}
             </div>
@@ -1720,10 +1723,10 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
       </section>
 
       {/* STEP 2 & STEP 3 SIDE-BY-SIDE */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 sm:gap-5 lg:grid-cols-2">
         {/* STEP 2 · COPY PROMPT */}
-        <section className="flex flex-col rounded-xl border border-[#E2E8F0] bg-white p-5">
-          <div className="flex items-start justify-between gap-3">
+        <section className="flex flex-col rounded-xl border border-[#E2E8F0] bg-white p-4 sm:p-5">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div>
               <p className="text-[11px] font-semibold uppercase tracking-wide text-[#1E5641]">
                 Step 2 · Copy This Prompt Into Any Free AI Chat
@@ -1736,7 +1739,7 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
             <button
               type="button"
               onClick={() => void handleCopyPrompt()}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#1E5641] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-[#164232] whitespace-nowrap shrink-0"
+              className="inline-flex h-11 w-full items-center justify-center gap-1.5 rounded-lg bg-[#1E5641] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-[#164232] whitespace-nowrap shrink-0 sm:h-9 sm:w-auto"
             >
               {copiedPrompt ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
               <span>{copiedPrompt ? 'Copied!' : 'Copy Prompt'}</span>
@@ -1746,9 +1749,9 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
           <textarea
             readOnly
             value={promptText}
-            rows={11}
+            rows={9}
             aria-label="Generated AI prompt"
-            className="mt-3 flex-1 w-full rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3 font-mono text-[11px] leading-relaxed text-[#1E293B] focus:outline-none"
+            className="mt-3 w-full flex-1 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3 font-mono text-xs leading-relaxed text-[#1E293B] focus:outline-none sm:text-[11px]"
           />
 
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#F1F5F9] pt-3 text-xs">
@@ -1756,7 +1759,7 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
               href="https://gemini.google.com/app"
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 font-semibold text-[#1E5641] hover:underline"
+              className="inline-flex min-h-[36px] items-center gap-1.5 font-semibold text-[#1E5641] hover:underline sm:min-h-0"
             >
               <span>Open Google Gemini</span>
               <ExternalLink className="h-3.5 w-3.5" />
@@ -1768,8 +1771,8 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
         </section>
 
         {/* STEP 3 · PASTE REPLY & CONVERT */}
-        <section className="flex flex-col rounded-xl border border-[#E2E8F0] bg-white p-5">
-          <div className="flex items-start justify-between gap-3">
+        <section className="flex flex-col rounded-xl border border-[#E2E8F0] bg-white p-4 sm:p-5">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
             <div>
               <p className="text-[11px] font-semibold uppercase tracking-wide text-[#1E5641]">
                 Step 3 · Paste AI Reply &rarr; Turn Into Usable Content
@@ -1781,7 +1784,7 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
             <button
               type="button"
               onClick={handleLoadSampleReply}
-              className="text-xs font-semibold text-[#1E5641] hover:underline whitespace-nowrap shrink-0"
+              className="self-start py-1 text-xs font-semibold text-[#1E5641] hover:underline whitespace-nowrap shrink-0 sm:py-0"
             >
               Load sample output
             </button>
@@ -1794,7 +1797,7 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
               setReplyByFormat((prev) => ({ ...prev, [format]: val }));
               setParseError(null);
             }}
-            rows={11}
+            rows={9}
             placeholder={
               format === 'quiz'
                 ? 'Paste the AI quiz output here (numbered questions, A–D options, Answer: lines, and optional Feedback: lines)...'
@@ -1804,7 +1807,7 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
                 ? 'Paste the AI worksheet output here (Directions:, Word Bank:, Section:, numbered items, and Answer: lines)...'
                 : 'Paste the AI lesson plan output here (Objectives:, Materials:, Phase: Name (10 min), Teacher:, Students:)...'
             }
-            className="mt-3 flex-1 w-full rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] p-3 font-mono text-xs leading-relaxed text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#1E5641] focus:bg-white focus:outline-none"
+            className="mt-3 w-full flex-1 rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] p-3 font-mono text-xs leading-relaxed text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#1E5641] focus:bg-white focus:outline-none"
           />
 
           {parseError && (
@@ -1817,13 +1820,13 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
             </div>
           )}
 
-          <div className="mt-3 flex flex-wrap items-center justify-end gap-2 border-t border-[#F1F5F9] pt-3">
+          <div className="mt-3 flex flex-col-reverse gap-2 border-t border-[#F1F5F9] pt-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-end">
             {format === 'quiz' && quizDraft && (
               <button
                 type="button"
                 disabled={!currentReply.trim()}
                 onClick={() => handleBuildContent(true)}
-                className="inline-flex h-9 items-center rounded-lg border border-[#CBD5E1] bg-white px-3.5 text-xs font-semibold text-[#0F172A] transition-colors hover:bg-[#F8FAFC] disabled:opacity-50 whitespace-nowrap shrink-0"
+                className="inline-flex h-11 w-full items-center justify-center rounded-lg border border-[#CBD5E1] bg-white px-3.5 text-xs font-semibold text-[#0F172A] transition-colors hover:bg-[#F8FAFC] disabled:opacity-50 whitespace-nowrap shrink-0 sm:h-9 sm:w-auto"
               >
                 Append to Quiz
               </button>
@@ -1832,7 +1835,7 @@ export const ContentStudioView: React.FC<ContentStudioViewProps> = ({
               type="button"
               disabled={!currentReply.trim()}
               onClick={() => handleBuildContent(false)}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#1E5641] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#164232] disabled:opacity-50 whitespace-nowrap shrink-0"
+              className="inline-flex h-11 w-full items-center justify-center gap-1.5 rounded-lg bg-[#1E5641] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#164232] disabled:opacity-50 whitespace-nowrap shrink-0 sm:h-9 sm:w-auto"
             >
               <span>{activeFormatMeta.actionLabel}</span>
             </button>

@@ -37,11 +37,12 @@ const SCRIPTS_STORAGE_KEY = 'chalkline_saved_scripts_v2';
 const NAV_ITEMS: Array<{
   id: ActiveSection;
   label: string;
+  shortLabel: string;
   icon: React.ComponentType<{ className?: string }>;
 }> = [
-  { id: 'studio', label: 'Content Studio', icon: Layers },
-  { id: 'drive', label: 'Drive Organizer', icon: FolderTree },
-  { id: 'scripts', label: 'Saved Scripts', icon: Code2 },
+  { id: 'studio', label: 'Content Studio', shortLabel: 'Studio', icon: Layers },
+  { id: 'drive', label: 'Drive Organizer', shortLabel: 'Drive', icon: FolderTree },
+  { id: 'scripts', label: 'Saved Scripts', shortLabel: 'Scripts', icon: Code2 },
 ];
 
 function loadJsonArrayStorage<T>(key: string): T[] {
@@ -279,32 +280,36 @@ export default function App() {
 
       {/* Main Content Shell */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-8 border-b border-[#E2E8F0] bg-[#F8FAFC]/95 px-6 backdrop-blur-xs">
-          <div className="flex min-w-0 items-center gap-3">
+        <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-3 border-b border-[#E2E8F0] bg-[#F8FAFC]/95 px-4 backdrop-blur-xs sm:px-6 lg:h-16 lg:gap-8">
+          <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
             <button
               type="button"
               onClick={() => setMobileNavOpen(true)}
               aria-label="Open navigation menu"
-              className="flex h-10 w-10 items-center justify-center rounded-lg text-[#0F172A] hover:bg-[#E2E8F0]/60 lg:hidden"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-[#0F172A] hover:bg-[#E2E8F0]/60 lg:hidden"
             >
               <Menu className="h-5 w-5" />
             </button>
 
             <nav
               aria-label="Breadcrumb"
-              className="flex items-center gap-2 text-sm text-[#64748B] whitespace-nowrap"
+              className="flex min-w-0 items-center gap-2 text-sm text-[#64748B] whitespace-nowrap"
             >
-              <span className="hidden sm:inline">Chalkline</span>
+              <span className="font-bold tracking-tight text-[#0F172A] lg:font-normal lg:text-[#64748B]">
+                Chalkline
+              </span>
               <span className="hidden sm:inline" aria-hidden="true">
                 /
               </span>
-              <span className="font-semibold text-[#0F172A]">{activeNavMeta.label}</span>
+              <span className="hidden truncate font-semibold text-[#0F172A] sm:inline">
+                {activeNavMeta.label}
+              </span>
             </nav>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
             {accessToken && user ? (
-              <div className="flex items-center gap-3">
+              <div className="flex items-center gap-2.5 sm:gap-3">
                 <div className="hidden text-right sm:block">
                   <p className="max-w-[180px] truncate text-xs font-semibold text-[#0F172A]">
                     {user.displayName || user.email}
@@ -314,7 +319,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => void handleLogout()}
-                  className="inline-flex h-10 items-center gap-2 rounded-lg border border-[#CBD5E1] bg-white px-3.5 text-xs font-semibold text-[#0F172A] transition-colors hover:bg-[#F1F5F9] whitespace-nowrap shrink-0"
+                  className="inline-flex h-10 items-center gap-1.5 sm:gap-2 rounded-lg border border-[#CBD5E1] bg-white px-3 sm:px-3.5 text-xs font-semibold text-[#0F172A] transition-colors hover:bg-[#F1F5F9] whitespace-nowrap shrink-0"
                 >
                   <LogOut className="h-3.5 w-3.5 text-[#64748B]" />
                   <span>Sign Out</span>
@@ -325,12 +330,13 @@ export default function App() {
                 onClick={() => void handleSignIn()}
                 disabled={isLoggingIn}
                 label={isLoggingIn ? 'Connecting...' : 'Sign in with Google'}
+                mobileLabel={isLoggingIn ? 'Connecting...' : 'Sign in'}
               />
             )}
           </div>
         </header>
 
-        <main className="flex-1 px-6 py-8 sm:px-8 lg:px-10">
+        <main className="flex-1 px-4 pt-5 pb-24 sm:px-6 sm:pt-7 lg:px-10 lg:py-8">
           {/* Keep Content Studio and Drive Organizer mounted so switching tabs preserves work */}
           <div className={activeSection === 'studio' ? '' : 'hidden'}>
             <ContentStudioView
@@ -391,10 +397,49 @@ export default function App() {
         onSaveToLibrary={handleSaveCurrentScript}
       />
 
+      {/* Mobile Bottom Tab Bar */}
+      <nav
+        aria-label="Mobile navigation"
+        className="fixed inset-x-0 bottom-0 z-30 border-t border-[#E2E8F0] bg-white/95 backdrop-blur-md pb-safe lg:hidden"
+      >
+        <div className="grid h-14 grid-cols-3 items-stretch">
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const active = activeSection === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  setActiveSection(item.id);
+                  setMobileNavOpen(false);
+                }}
+                aria-current={active ? 'page' : undefined}
+                className={`relative flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors whitespace-nowrap ${
+                  active ? 'font-semibold text-[#1E5641]' : 'text-[#64748B] hover:text-[#0F172A]'
+                }`}
+              >
+                {active && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-0 left-1/2 h-0.5 w-10 -translate-x-1/2 rounded-full bg-[#1E5641]"
+                  />
+                )}
+                <Icon className="h-5 w-5 shrink-0" />
+                <span>
+                  {item.shortLabel}
+                  {item.id === 'scripts' && scripts.length > 0 ? ` (${scripts.length})` : ''}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
       {toasts.length > 0 && (
         <div
           aria-live="polite"
-          className="fixed right-5 bottom-5 z-50 flex w-full max-w-sm flex-col gap-2.5"
+          className="fixed right-4 bottom-20 left-4 z-50 flex flex-col gap-2.5 sm:left-auto sm:w-full sm:max-w-sm lg:right-5 lg:bottom-5"
         >
           {toasts.map((t) => (
             <div
@@ -429,9 +474,9 @@ export default function App() {
                 type="button"
                 onClick={() => setToasts((prev) => prev.filter((item) => item.id !== t.id))}
                 aria-label="Dismiss notification"
-                className="text-[#64748B] hover:text-[#0F172A]"
+                className="flex h-8 w-8 -mt-1 -mr-1 items-center justify-center rounded-md text-[#64748B] hover:text-[#0F172A]"
               >
-                <X className="h-3.5 w-3.5" />
+                <X className="h-4 w-4" />
               </button>
             </div>
           ))}

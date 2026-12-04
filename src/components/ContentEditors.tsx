@@ -126,8 +126,8 @@ export const SlidesEditorPanel: React.FC<SlidesEditorPanelProps> = ({
   };
 
   return (
-    <section className="rounded-xl border border-[#E2E8F0] bg-white p-6">
-      <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#E2E8F0] pb-4">
+    <section className="rounded-xl border border-[#E2E8F0] bg-white p-4 sm:p-6">
+      <div className="flex flex-col gap-4 border-b border-[#E2E8F0] pb-4 lg:flex-row lg:items-start lg:justify-between">
         <div className="min-w-0 flex-1 space-y-1.5">
           <p className="text-[11px] font-semibold uppercase tracking-wide text-[#1E5641]">
             Step 4 · Review, Edit &amp; Export Slide Deck
@@ -137,7 +137,7 @@ export const SlidesEditorPanel: React.FC<SlidesEditorPanelProps> = ({
             value={deck.title}
             onChange={(e) => onChange({ ...deck, title: e.target.value })}
             placeholder="Presentation Title"
-            className="w-full text-xl font-bold tracking-tight text-[#0F172A] focus:outline-none"
+            className="w-full text-lg font-bold tracking-tight text-[#0F172A] focus:outline-none sm:text-xl"
           />
           <input
             type="text"
@@ -148,11 +148,11 @@ export const SlidesEditorPanel: React.FC<SlidesEditorPanelProps> = ({
           />
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <div className="flex w-full flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center lg:w-auto lg:shrink-0">
           <button
             type="button"
             onClick={handleDownloadPrintable}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-3.5 text-xs font-semibold text-[#0F172A] transition-colors hover:bg-[#F8FAFC] whitespace-nowrap shrink-0"
+            className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-3.5 text-xs font-semibold text-[#0F172A] transition-colors hover:bg-[#F8FAFC] whitespace-nowrap shrink-0 sm:h-9 sm:w-auto"
           >
             <Download className="h-3.5 w-3.5" />
             <span>Printable Handout (.html)</span>
@@ -160,7 +160,7 @@ export const SlidesEditorPanel: React.FC<SlidesEditorPanelProps> = ({
           <button
             type="button"
             onClick={handleExportSlidesScript}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#1E5641] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-[#164232] whitespace-nowrap shrink-0"
+            className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-lg bg-[#1E5641] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-[#164232] whitespace-nowrap shrink-0 sm:h-9 sm:w-auto"
           >
             <Code2 className="h-3.5 w-3.5" />
             <span>Google Slides Script (.gs)</span>
@@ -175,7 +175,7 @@ export const SlidesEditorPanel: React.FC<SlidesEditorPanelProps> = ({
         <button
           type="button"
           onClick={onClear}
-          className="font-medium text-[#64748B] hover:text-[#DC2626]"
+          className="py-1 font-medium text-[#64748B] hover:text-[#DC2626] sm:py-0"
         >
           Clear Draft
         </button>
@@ -185,7 +185,7 @@ export const SlidesEditorPanel: React.FC<SlidesEditorPanelProps> = ({
         {deck.slides.map((slide, idx) => (
           <div
             key={slide.id}
-            className="rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-4"
+            className="rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3.5 sm:p-4"
           >
             <div className="flex items-center justify-between gap-3">
               <span className="font-mono text-xs font-semibold text-[#1E5641] tabular-nums">
@@ -197,7 +197,7 @@ export const SlidesEditorPanel: React.FC<SlidesEditorPanelProps> = ({
                   onClick={() => moveSlide(idx, -1)}
                   disabled={idx === 0}
                   aria-label="Move slide up"
-                  className="flex h-7 w-7 items-center justify-center rounded-md text-[#64748B] hover:bg-white hover:text-[#0F172A] disabled:opacity-30"
+                  className="flex h-9 w-9 items-center justify-center rounded-md text-[#64748B] hover:bg-white hover:text-[#0F172A] disabled:opacity-30 sm:h-7 sm:w-7"
                 >
                   <ChevronUp className="h-4 w-4" />
                 </button>
@@ -206,7 +206,7 @@ export const SlidesEditorPanel: React.FC<SlidesEditorPanelProps> = ({
                   onClick={() => moveSlide(idx, 1)}
                   disabled={idx === deck.slides.length - 1}
                   aria-label="Move slide down"
-                  className="flex h-7 w-7 items-center justify-center rounded-md text-[#64748B] hover:bg-white hover:text-[#0F172A] disabled:opacity-30"
+                  className="flex h-9 w-9 items-center justify-center rounded-md text-[#64748B] hover:bg-white hover:text-[#0F172A] disabled:opacity-30 sm:h-7 sm:w-7"
                 >
                   <ChevronDown className="h-4 w-4" />
                 </button>
@@ -219,9 +219,9 @@ export const SlidesEditorPanel: React.FC<SlidesEditorPanelProps> = ({
                     })
                   }
                   aria-label="Delete slide"
-                  className="flex h-7 w-7 items-center justify-center rounded-md text-[#64748B] hover:bg-[#FEF2F2] hover:text-[#DC2626]"
+                  className="flex h-9 w-9 items-center justify-center rounded-md text-[#64748B] hover:bg-[#FEF2F2] hover:text-[#DC2626] sm:h-7 sm:w-7"
                 >
-                  <Trash2 className="h-3.5 w-3.5" />
+                  <Trash2 className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
                 </button>
               </div>
             </div>
@@ -271,11 +271,11 @@ export const SlidesEditorPanel: React.FC<SlidesEditorPanelProps> = ({
         ))}
       </div>
 
-      <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-[#E2E8F0] pt-4">
+      <div className="mt-5 flex flex-col gap-2.5 border-t border-[#E2E8F0] pt-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
         <button
           type="button"
           onClick={addSlide}
-          className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-3.5 text-xs font-semibold text-[#0F172A] hover:border-[#1E5641] hover:bg-white whitespace-nowrap shrink-0"
+          className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-3.5 text-xs font-semibold text-[#0F172A] hover:border-[#1E5641] hover:bg-white whitespace-nowrap shrink-0 sm:h-9 sm:w-auto"
         >
           <Plus className="h-3.5 w-3.5 text-[#1E5641]" />
           <span>Add Slide</span>
@@ -284,7 +284,7 @@ export const SlidesEditorPanel: React.FC<SlidesEditorPanelProps> = ({
         <button
           type="button"
           onClick={handleExportSlidesScript}
-          className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#1E5641] px-4 text-xs font-semibold text-white hover:bg-[#164232] whitespace-nowrap shrink-0"
+          className="inline-flex h-11 w-full items-center justify-center gap-1.5 rounded-lg bg-[#1E5641] px-4 text-xs font-semibold text-white hover:bg-[#164232] whitespace-nowrap shrink-0 sm:h-9 sm:w-auto"
         >
           <Code2 className="h-3.5 w-3.5" />
           <span>Google Slides Script (.gs)</span>
@@ -376,8 +376,8 @@ export const WorksheetEditorPanel: React.FC<WorksheetEditorPanelProps> = ({
   let runningNumber = 0;
 
   return (
-    <section className="rounded-xl border border-[#E2E8F0] bg-white p-6">
-      <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#E2E8F0] pb-4">
+    <section className="rounded-xl border border-[#E2E8F0] bg-white p-4 sm:p-6">
+      <div className="flex flex-col gap-4 border-b border-[#E2E8F0] pb-4 lg:flex-row lg:items-start lg:justify-between">
         <div className="min-w-0 flex-1 space-y-1.5">
           <p className="text-[11px] font-semibold uppercase tracking-wide text-[#1E5641]">
             Step 4 · Review, Edit &amp; Export Printable Worksheet
@@ -387,7 +387,7 @@ export const WorksheetEditorPanel: React.FC<WorksheetEditorPanelProps> = ({
             value={sheet.title}
             onChange={(e) => onChange({ ...sheet, title: e.target.value })}
             placeholder="Worksheet Title"
-            className="w-full text-xl font-bold tracking-tight text-[#0F172A] focus:outline-none"
+            className="w-full text-lg font-bold tracking-tight text-[#0F172A] focus:outline-none sm:text-xl"
           />
           <input
             type="text"
@@ -398,11 +398,11 @@ export const WorksheetEditorPanel: React.FC<WorksheetEditorPanelProps> = ({
           />
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <div className="flex w-full flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center lg:w-auto lg:shrink-0">
           <button
             type="button"
             onClick={handleDownloadPrintable}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-3.5 text-xs font-semibold text-[#0F172A] hover:bg-[#F8FAFC] whitespace-nowrap shrink-0"
+            className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-3.5 text-xs font-semibold text-[#0F172A] hover:bg-[#F8FAFC] whitespace-nowrap shrink-0 sm:h-9 sm:w-auto"
           >
             <Download className="h-3.5 w-3.5" />
             <span>Printable Worksheet (.html)</span>
@@ -410,7 +410,7 @@ export const WorksheetEditorPanel: React.FC<WorksheetEditorPanelProps> = ({
           <button
             type="button"
             onClick={handleExportDocsScript}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#1E5641] px-3.5 text-xs font-semibold text-white hover:bg-[#164232] whitespace-nowrap shrink-0"
+            className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-lg bg-[#1E5641] px-3.5 text-xs font-semibold text-white hover:bg-[#164232] whitespace-nowrap shrink-0 sm:h-9 sm:w-auto"
           >
             <Code2 className="h-3.5 w-3.5" />
             <span>Google Docs Script (.gs)</span>
@@ -610,11 +610,11 @@ export const WorksheetEditorPanel: React.FC<WorksheetEditorPanelProps> = ({
         ))}
       </div>
 
-      <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-[#E2E8F0] pt-4">
+      <div className="mt-5 flex flex-col gap-2.5 border-t border-[#E2E8F0] pt-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
         <button
           type="button"
           onClick={addSection}
-          className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-3.5 text-xs font-semibold text-[#0F172A] hover:border-[#1E5641] hover:bg-white whitespace-nowrap shrink-0"
+          className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-3.5 text-xs font-semibold text-[#0F172A] hover:border-[#1E5641] hover:bg-white whitespace-nowrap shrink-0 sm:h-9 sm:w-auto"
         >
           <Plus className="h-3.5 w-3.5 text-[#1E5641]" />
           <span>Add Section</span>
@@ -623,7 +623,7 @@ export const WorksheetEditorPanel: React.FC<WorksheetEditorPanelProps> = ({
         <button
           type="button"
           onClick={handleExportDocsScript}
-          className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#1E5641] px-4 text-xs font-semibold text-white hover:bg-[#164232] whitespace-nowrap shrink-0"
+          className="inline-flex h-11 w-full items-center justify-center gap-1.5 rounded-lg bg-[#1E5641] px-4 text-xs font-semibold text-white hover:bg-[#164232] whitespace-nowrap shrink-0 sm:h-9 sm:w-auto"
         >
           <Code2 className="h-3.5 w-3.5" />
           <span>Google Docs Script (.gs)</span>
@@ -708,8 +708,8 @@ export const LessonPlanEditorPanel: React.FC<LessonPlanEditorPanelProps> = ({
   };
 
   return (
-    <section className="rounded-xl border border-[#E2E8F0] bg-white p-6">
-      <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#E2E8F0] pb-4">
+    <section className="rounded-xl border border-[#E2E8F0] bg-white p-4 sm:p-6">
+      <div className="flex flex-col gap-4 border-b border-[#E2E8F0] pb-4 lg:flex-row lg:items-start lg:justify-between">
         <div className="min-w-0 flex-1 space-y-1.5">
           <p className="text-[11px] font-semibold uppercase tracking-wide text-[#1E5641]">
             Step 4 · Review, Edit &amp; Export Lesson Plan
@@ -719,7 +719,7 @@ export const LessonPlanEditorPanel: React.FC<LessonPlanEditorPanelProps> = ({
             value={plan.title}
             onChange={(e) => onChange({ ...plan, title: e.target.value })}
             placeholder="Lesson Title"
-            className="w-full text-xl font-bold tracking-tight text-[#0F172A] focus:outline-none"
+            className="w-full text-lg font-bold tracking-tight text-[#0F172A] focus:outline-none sm:text-xl"
           />
           <input
             type="text"
@@ -730,11 +730,11 @@ export const LessonPlanEditorPanel: React.FC<LessonPlanEditorPanelProps> = ({
           />
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <div className="flex w-full flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center lg:w-auto lg:shrink-0">
           <button
             type="button"
             onClick={handleDownloadPrintable}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-3.5 text-xs font-semibold text-[#0F172A] hover:bg-[#F8FAFC] whitespace-nowrap shrink-0"
+            className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-3.5 text-xs font-semibold text-[#0F172A] hover:bg-[#F8FAFC] whitespace-nowrap shrink-0 sm:h-9 sm:w-auto"
           >
             <Download className="h-3.5 w-3.5" />
             <span>Printable Plan (.html)</span>
@@ -742,7 +742,7 @@ export const LessonPlanEditorPanel: React.FC<LessonPlanEditorPanelProps> = ({
           <button
             type="button"
             onClick={handleExportDocsScript}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#1E5641] px-3.5 text-xs font-semibold text-white hover:bg-[#164232] whitespace-nowrap shrink-0"
+            className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-lg bg-[#1E5641] px-3.5 text-xs font-semibold text-white hover:bg-[#164232] whitespace-nowrap shrink-0 sm:h-9 sm:w-auto"
           >
             <Code2 className="h-3.5 w-3.5" />
             <span>Google Docs Script (.gs)</span>
@@ -917,11 +917,11 @@ export const LessonPlanEditorPanel: React.FC<LessonPlanEditorPanelProps> = ({
         </div>
       </div>
 
-      <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-[#E2E8F0] pt-4">
+      <div className="mt-5 flex flex-col gap-2.5 border-t border-[#E2E8F0] pt-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
         <button
           type="button"
           onClick={addPhase}
-          className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-3.5 text-xs font-semibold text-[#0F172A] hover:border-[#1E5641] hover:bg-white whitespace-nowrap shrink-0"
+          className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-3.5 text-xs font-semibold text-[#0F172A] hover:border-[#1E5641] hover:bg-white whitespace-nowrap shrink-0 sm:h-9 sm:w-auto"
         >
           <Plus className="h-3.5 w-3.5 text-[#1E5641]" />
           <span>Add Phase</span>
@@ -930,7 +930,7 @@ export const LessonPlanEditorPanel: React.FC<LessonPlanEditorPanelProps> = ({
         <button
           type="button"
           onClick={handleExportDocsScript}
-          className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#1E5641] px-4 text-xs font-semibold text-white hover:bg-[#164232] whitespace-nowrap shrink-0"
+          className="inline-flex h-11 w-full items-center justify-center gap-1.5 rounded-lg bg-[#1E5641] px-4 text-xs font-semibold text-white hover:bg-[#164232] whitespace-nowrap shrink-0 sm:h-9 sm:w-auto"
         >
           <Code2 className="h-3.5 w-3.5" />
           <span>Google Docs Script (.gs)</span>
