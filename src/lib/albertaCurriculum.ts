@@ -1,4 +1,5 @@
 import type { QuestionType } from '../types';
+import { ALBERTA_CTS_COURSES } from './albertaCoursesCTS';
 import {
   ALBERTA_HIGH_SCHOOL_COURSES,
   type AlbertaCourse,
@@ -12,6 +13,7 @@ export type { AlbertaCourse, AlbertaGradeBand, AlbertaUnit };
 export const ALBERTA_COURSES: AlbertaCourse[] = [
   ...ALBERTA_K9_COURSES,
   ...ALBERTA_HIGH_SCHOOL_COURSES,
+  ...ALBERTA_CTS_COURSES,
 ];
 
 export function getFullCourseUnitTitle(course: AlbertaCourse): string {
